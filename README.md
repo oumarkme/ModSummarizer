@@ -1,134 +1,142 @@
 # ModSummarizer
 
-Base modifications (5mC, 5hmC, 6mA, and others) in target regions of Oxford Nanopore CRAM or BAM
-files, written to one Excel file. Version 0.5.1, experimental, GPL-3.0-or-later license.
+ModSummarizer summarizes DNA base modifications (5mC, 5hmC, 6mA, and others) in user-defined
+genomic regions of aligned, indexed CRAM or BAM files and writes the results to a single Excel
+workbook or to CSV files. It reads the `MM` and `ML` tags directly, runs as one self-contained
+program with a browser-based interface or as a command-line tool, and keeps all data on the local
+machine.
 
-ModSummarizer is a single small program with a page that opens in your web browser. It reads the
-`MM`/`ML` tags itself, so you do not need modkit, samtools, Linux, or a container. Files stay on
-your computer.
+Status: experimental. Version 0.5.2. License: GPL-3.0-or-later.
 
-## Install
+## Features
 
-Download the file for your system from the repository's Releases page. Nothing else to install.
+* Per-region and per-position modification frequencies for one or many alignment files.
+* Haplotype-resolved results from the `HP` tag, with a test of haplotype 1 against haplotype 2.
+* Comparison of designated case samples with all remaining samples (z-score and Fisher's exact
+  test).
+* Position-by-sample matrix with heat map, line charts, and fixed-size windows along each region.
+* Wilson 95% confidence intervals, and region length, GC content, and CpG statistics from the
+  reference sequence.
+* Fixed, per-modification, and sample-estimated call-probability thresholds, each reported in its
+  own columns.
+* Parallel decoding of CRAM containers, using at most half of the logical cores of the machine.
+
+## Installation
+
+Download the file for your system from the Releases page of the repository. No further software
+is required.
 
 | System | File |
 |---|---|
-| Windows, 64-bit Intel or AMD | `ModSummarizer_vX.Y.Z_windows_x64.exe` |
-| Windows on ARM | `ModSummarizer_vX.Y.Z_windows_arm64.exe` |
+| Windows, x64 | `ModSummarizer_vX.Y.Z_windows_x64.exe` |
+| Windows, ARM64 | `ModSummarizer_vX.Y.Z_windows_arm64.exe` |
 | macOS, Apple Silicon | `ModSummarizer_vX.Y.Z_macos_arm64` |
 | Linux, x64 (command line) | `ModSummarizer_vX.Y.Z_linux_x64` |
 
-The programs are not code-signed. Windows SmartScreen may warn at the first start ("More info",
-then "Run anyway"). On macOS run `chmod +x <file>` and `xattr -d com.apple.quarantine <file>` once.
+The programs are not code-signed. Windows SmartScreen may show a warning at the first start
+(select "More info", then "Run anyway"). On macOS, run `chmod +x <file>` and
+`xattr -d com.apple.quarantine <file>` once.
 
 ## Quick start
 
-1. Start the program. The page opens in your browser.
-2. Add one or more CRAM or BAM files. Each index (`.crai`, `.bai`, or `.csi`) must be in the same
+1. Start the program. The interface opens in the default web browser.
+2. Add one or more CRAM or BAM files. The index (`.crai`, `.bai`, or `.csi`) must be in the same
    folder.
-3. Choose the reference FASTA that the reads were aligned to (hg38, T2T-CHM13, or any other).
-4. Type the target regions, one per line, for example `OCT4 chr6:31,180,592-31,180,800`.
-5. Press **RUN**. The file is saved to the folder shown on the page (your Downloads folder at
-   first).
+3. Select the reference FASTA used for the alignment (for example GRCh38 or T2T-CHM13).
+4. Enter target regions, one per line, for example `OCT4 chr6:31,180,592-31,180,800`.
+5. Select **RUN**. The result is saved to the folder shown in step 6, the Downloads folder by
+   default.
 
-Close the browser tab to quit.
+Closing the browser tab ends the program.
 
 ## Input
 
-* **Reads**: aligned, indexed CRAM or BAM with `MM` and `ML` tags. Haplotype columns need `HP`
-  tags (from a phasing tool). Besides typing or choosing files, **Load a list...** adds the paths
-  of a text file (`.txt`, `.csv`, `.tsv`): one path per line, blank lines and `#` lines skipped. In
-  a table, the field that ends in `.cram` or `.bam` is the path (avoid commas inside paths there).
-  The command line has `--input-list`.
-* **Reference**: FASTA, ideally with `.fai` next to it. Gzipped FASTA needs bgzip and `.gzi`.
-* **Regions**: `chr6:31180692-31180800`, `6:31180692-31180800`, or with thousands separators.
-  Positions are 1-based and inclusive, as in IGV and samtools. `modkit --region` reads the same
-  numbers with a 0-based start, so it begins one base later. An optional word is used as a label.
-  Gene names are not looked up.
+| Item | Requirement |
+|---|---|
+| Alignments | Coordinate-sorted, indexed CRAM or BAM with `MM` and `ML` tags. Haplotype results require `HP` tags. |
+| File list | **Load a list...** (or `--input-list` on the command line) reads a text file (`.txt`, `.csv`, or `.tsv`) with one path per line. Blank lines and lines starting with `#` are skipped. In a table, the field ending in `.cram` or `.bam` is used as the path. |
+| Reference | FASTA, preferably with a `.fai` index. Compressed FASTA requires bgzip and a `.gzi` index. |
+| Regions | `chr6:31180692-31180800`, `6:31180692-31180800`, or with thousands separators. Coordinates are 1-based and inclusive. An optional word is stored as the region name. Gene names are not resolved. |
 
-## Options on the page
+## Output
 
-* **Counting**: modifications; CpG, every position, or a motif (IUPAC codes); combined strands;
-  combined modifications; read-edge filter; secondary and supplementary alignments; soft masking.
-* **Filtering** (each choice adds its own columns): fixed thresholds, per-modification thresholds,
-  a percentile estimated per sample and region, or no filtering.
-* **File contents**: haplotype tracks, summary columns, decimals, a minimum number of calls per
-  site, the sheets listed under Output, the window size of `bins`, and the case samples of
-  `compare`.
+The summary sheet is always written. The other sheets are optional.
 
-## Command line (Linux, and any system)
+| Sheet | Contents |
+|---|---|
+| `summary` | One row per sample and region: depth, read counts, and pooled values for each haplotype and filter. |
+| `sites` | One row per position, haplotype, filter, and modification, with valid, modified, and filtered call counts. |
+| `notes` | Settings and column definitions. |
+| `matrix` | Percent modified at each position (rows) and sample (columns), with mean and standard deviation; heat map in Excel. |
+| `charts` | Excel only: one line chart per region, drawn from `matrix`. |
+| `allele` | Haplotype 1 against haplotype 2 per sample, region, and filter: pooled counts, difference, and Fisher's exact test. |
+| `compare` | Written when case samples are named (`--case` or the interface): each case sample against all other samples. |
+| `bins` | Written when a window size is set (`--bins N`): windows of N bases with pooled percent and Wilson 95% interval. |
 
-`ModSummarizer run` makes the same Excel file without a browser, for servers and scripts. The
-Linux file is a static build and needs no installation: `chmod +x` it and run it.
+Every sheet that refers to regions begins with the columns `region` (the name entered by the user,
+empty when none was given), `CHR`, `START` (1-based), and `END`. Summary columns, decimal places,
+and a minimum number of calls per site can be set in the interface. Excel output is a single
+`.xlsx` file. CSV output is one file per sheet, named `<name>.<sheet>.csv`, without a row limit;
+CSV is recommended for regions larger than a few megabases. An existing file is never replaced:
+a number is appended to the new name.
 
-```
+## Methods
+
+1. Records overlapping each region are read through the index
+   ([noodles](https://github.com/zaeleus/noodles)). Files are processed in parallel, and the
+   containers of one CRAM file are distributed among threads. The quality-score block of a CRAM
+   container is not decompressed because it is not used (see `crates/core/src/cramfast.rs` for
+   the verification and fallback).
+2. `MM` and `ML` tags are parsed as defined in the
+   [SAM optional fields specification](https://samtools.github.io/hts-specs/SAMtags.pdf).
+3. Each candidate base is assigned its most probable state. An `ML` value *x* is converted to the
+   probability (*x* + 0.5) / 256. A call below the threshold is counted as filtered.
+4. Counts are accumulated per position: valid calls, modified calls, and filtered calls. A strand
+   is counted only when its own position lies inside the region.
+5. Percent modified is the number of modified calls divided by the number of valid calls, using
+   the positions of each modification separately. The Wilson score interval is reported at the 95%
+   level.
+6. The Fisher's exact test is two-sided and follows the convention of common statistical
+   software. The `compare` z-score uses the mean and standard deviation of the per-sample percent
+   among the other samples.
+
+The P values assume that calls are independent observations. Calls from the same read or sample
+are correlated, so the P values should be used to rank differences and not as formal evidence.
+
+### Validation and limitations
+
+The counts were compared with an independent implementation for fixed thresholds, no filtering,
+and sample-estimated thresholds ([RESULTS.md](RESULTS.md)). The additional statistics were
+recomputed with SciPy and statsmodels.
+
+* The estimated (percentile) threshold uses all calls at the reported positions. Methods that
+  subsample reads can differ slightly in regions with many reads.
+* Duplex (`C-m`) calls are ignored.
+* Not supported: BED position lists, separate regions for threshold estimation, and
+  hemi-methylation pileups.
+* The macOS and Windows ARM64 programs are built by the release workflow but have not been run on
+  those systems.
+
+## Command line
+
+`ModSummarizer run` produces the same output without a browser. The Linux file is a static build.
+
+```sh
 ModSummarizer run -i sample1.cram -i sample2.bam -r genome.fa \
   -R "OCT4 chr6:31,180,592-31,180,800" -o results/ --threshold 0.75,0.9 --estimate 10
 ```
 
-It prints the path of the file it wrote and exits with 0, or with 2 and a message on a mistake.
-`ModSummarizer run --help` lists every option; they match the choices on the page.
+The command prints the path of the file written and exits with status 0, or with status 2 and a
+message on error. `ModSummarizer run --help` lists all options, which correspond to the choices in
+the interface. The default format is CSV on the command line (`-f xlsx` for Excel) and Excel in
+the interface.
 
 ## Defaults
 
-The **Defaults** button (top right) opens a window for things you use again and again. Nothing
-here is needed for a first run.
-
-* **My reference genomes**: a short name and a FASTA file for each genome; one starts filled in.
-* **My region lists**: named lists of regions that you add to the Target regions box with one click.
-  You can also save the regions you just typed under a name.
-* **My usual choices**: set steps 4 to 6 the way you like them, then copy them as your start-up
-  choices. "Go back to the original choices" undoes this.
-
-Changes are kept only after you press Save. Files and regions of a run are not remembered.
-
-## Output
-
-| Sheet | Contents |
-|---|---|
-| `summary` | One row per file and region: depth, read counts, and pooled values per haplotype and filter |
-| `sites` | One row per position, haplotype, filter, and modification, with the counts of a bedMethyl row |
-| `notes` | Settings, column definitions, and the equivalent `modkit pileup` command |
-| `matrix` | Percent modified for every position (rows) and sample (columns), with mean and SD; a white to blue heat map in Excel |
-| `charts` | Excel only: one line chart per region from `matrix` |
-| `allele` | Haplotype 1 against 2 per sample, region, and filter: pooled counts, difference, Fisher's exact test |
-| `compare` | Only with `--case` or the page's case box: each case sample against all other samples (z-score, Fisher's exact test) |
-| `bins` | Only with `--bins N`: windows of N bases with pooled percent and Wilson 95% interval |
-
-Every sheet with regions starts with `region` (the name you typed, empty when none), then `CHR`, `START` (1-based) and `END`.
-
-The summary also gets a Wilson 95% interval next to each percent and, per region, the length, GC
-percent, CpG count, and observed/expected CpG from the reference. Each extra can be switched off.
-These add to the counts and never change them. P values treat calls as independent, so use them to
-rank differences, not as proof; the notes sheet says so too.
-
-Files are saved to your Downloads folder unless you choose another one. Choose **Excel** (one `.xlsx` file) or **CSV** (three files: `<name>.summary.csv`,
-`<name>.sites.csv`, `<name>.notes.csv`; no row limit). The page starts with Excel and the command
-line (`-f`) with CSV. Both hold the same values. An existing file is never replaced; a number is
-added to the new name.
-
-## Method
-
-1. Read only the records that overlap each region through the index
-   ([noodles](https://github.com/zaeleus/noodles)). Several files run in parallel, and the
-   containers of one CRAM are shared among threads. The program never uses more than half of the
-   machine's logical cores. Quality scores are not needed, so their block is not decompressed
-   (CRAM only; the check and the fallback are described in `crates/core/src/cramfast.rs`).
-2. Parse `MM`/`ML` as defined in the
-   [SAM optional fields specification](https://samtools.github.io/hts-specs/SAMtags.pdf).
-3. Call each base as its most likely state. An `ML` value *x* counts as probability
-   (*x* + 0.5) / 256, and a call below the threshold counts as `fail`.
-4. Count per position as in a
-   [modkit](https://github.com/nanoporetech/modkit) `pileup` bedMethyl row.
-
-Counts matched modkit 0.6.4 on the tested data for fixed thresholds, no filtering, and the
-estimated threshold ([RESULTS.md](RESULTS.md)). Known limits:
-
-* The estimated (percentile) threshold uses all calls at the reported positions. modkit samples up
-  to 10,042 reads, so on a large region it can differ slightly.
-* Duplex (`C-m`) calls are ignored.
-* modkit options not offered: BED position lists, separate threshold-sampling regions, bedRMod
-  output, and `pileup-hemi`.
+The **Defaults** button opens a window for settings that are reused between runs: named reference
+genomes, named region lists, and a default set of choices for steps 4 to 6. A saved region list
+that contains a single unnamed region gives that region the name of the list. Changes take effect
+only after **Save**. The files and regions of a run are not stored.
 
 ## Build and test
 
@@ -137,26 +145,14 @@ Rust 1.100 (pinned in `rust-toolchain.toml`).
 ```sh
 cargo test --workspace --release
 cargo run --release -p modsummarizer
-scripts/build_windows.sh x64          # Windows exe from Linux or WSL, needs cargo-xwin
+scripts/build_windows.sh x64          # Windows executable from Linux or WSL; requires cargo-xwin
 ```
 
-Pushing a tag `vX.Y.Z` makes GitHub Actions build the three programs and publish a release.
-`scripts/compare_modkit.sh` repeats the comparison with modkit.
+Pushing a tag `vX.Y.Z` triggers GitHub Actions, which tests the code, builds the programs, and
+publishes a release.
 
-## License
+## License and use
 
-GPL-3.0-or-later; see `LICENSE` and `THIRD_PARTY_NOTICES.md`.
-
-### Relation to modkit
-
-ModSummarizer is an independent program. It is not made, endorsed, or supported by Oxford
-Nanopore Technologies, and it contains no modkit code. It follows the SAM specification and
-modkit's public documentation, and its counts were compared with the output of modkit 0.6.4.
-"modkit" is named only to say which output the counts match.
-
-modkit is distributed under the Oxford Nanopore Technologies PLC. Public License v1.0, which
-allows use for research only. That license is separate from this one. Running
-`scripts/compare_modkit.sh` runs modkit, so its terms apply to that run.
-
-Report problems in the repository's Issues. ModSummarizer is for research use and is not a
-diagnostic device.
+ModSummarizer is distributed under GPL-3.0-or-later (`LICENSE`); third-party components are listed
+in `THIRD_PARTY_NOTICES.md`. ModSummarizer is intended for research use and is not a diagnostic device.
+Problems can be reported in the Issues of the repository.
