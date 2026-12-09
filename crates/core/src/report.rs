@@ -764,9 +764,9 @@ fn build(book: &mut dyn Book, info: &ReportInfo, results: &[SampleResult]) -> Re
     let mut cols: Vec<String> = vec![
         "sample".into(),
         "region".into(),
-        "CHR".into(),
-        "START".into(),
-        "END".into(),
+        "chrom".into(),
+        "start".into(),
+        "end".into(),
     ];
     if lay.region_stats {
         cols.extend(["region_length", "gc_pct", "cpg_n", "cpg_oe"].map(String::from));
@@ -940,12 +940,11 @@ fn build(book: &mut dyn Book, info: &ReportInfo, results: &[SampleResult]) -> Re
         let cols: Vec<String> = [
             "sample",
             "region",
-            "CHR",
-            "START",
-            "END",
+            "chrom",
+            "start",
+            "end",
             "haplotype",
             "filter",
-            "chrom",
             "position",
             "start_0based",
             "strand",
@@ -982,7 +981,6 @@ fn build(book: &mut dyn Book, info: &ReportInfo, results: &[SampleResult]) -> Re
                                 V::N(t.target.end as f64),
                                 V::S(HAPS[h].into()),
                                 V::S(m.label.clone()),
-                                V::S(t.contig.clone()),
                                 V::N((row.pos + 1) as f64),
                                 V::N(row.pos as f64),
                                 V::S(row.strand.to_string()),

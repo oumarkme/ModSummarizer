@@ -6,7 +6,7 @@ workbook or to CSV files. It reads the `MM` and `ML` tags directly, runs as one 
 program with a browser-based interface or as a command-line tool, and keeps all data on the local
 machine.
 
-Status: experimental. Version 0.5.2. License: GPL-3.0-or-later.
+Status: experimental. Version 0.6.0. License: GPL-3.0-or-later.
 
 ## Features
 
@@ -74,7 +74,7 @@ The summary sheet is always written. The other sheets are optional.
 | `bins` | Written when a window size is set (`--bins N`): windows of N bases with pooled percent and Wilson 95% interval. |
 
 Every sheet that refers to regions begins with the columns `region` (the name entered by the user,
-empty when none was given), `CHR`, `START` (1-based), and `END`. Summary columns, decimal places,
+empty when none was given), `chrom`, `start` (1-based), and `end`. Summary columns, decimal places,
 and a minimum number of calls per site can be set in the interface. Excel output is a single
 `.xlsx` file. CSV output is one file per sheet, named `<name>.<sheet>.csv`, without a row limit;
 CSV is recommended for regions larger than a few megabases. An existing file is never replaced:

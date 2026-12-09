@@ -48,7 +48,7 @@ pub fn matrix(
     let names = mod_names(&info.job.opts);
     let dec = lay.decimals;
     let mut ws = book.sheet("matrix", false)?;
-    let mut cols: Vec<String> = ["region", "CHR", "START", "END", "position", "strand"]
+    let mut cols: Vec<String> = ["region", "chrom", "start", "end", "position", "strand"]
         .map(String::from)
         .to_vec();
     cols.extend(ok.iter().map(|&i| results[i].name.clone()));
@@ -131,9 +131,9 @@ pub fn allele(
         &[
             "sample",
             "region",
-            "CHR",
-            "START",
-            "END",
+            "chrom",
+            "start",
+            "end",
             "filter",
             "modification",
             "hap1_sites",
@@ -216,9 +216,9 @@ pub fn compare(
         &[
             "case_sample",
             "region",
-            "CHR",
-            "START",
-            "END",
+            "chrom",
+            "start",
+            "end",
             "filter",
             "modification",
             "case_valid_calls",
@@ -320,9 +320,9 @@ pub fn bins(
         &[
             "sample",
             "region",
-            "CHR",
-            "START",
-            "END",
+            "chrom",
+            "start",
+            "end",
             "filter",
             "modification",
             "bin_start",
