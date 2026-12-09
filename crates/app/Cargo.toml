@@ -7,10 +7,6 @@ license.workspace = true
 description = "ModSummarizer: local app that summarizes base modifications in target regions of CRAM or BAM files into Excel"
 default-run = "ModSummarizer"
 
-[lib]
-name = "modsummarizer"
-path = "src/lib.rs"
-
 [[bin]]
 name = "ModSummarizer"
 path = "src/main.rs"
@@ -20,3 +16,7 @@ modsum_core = { path = "../core" }
 tiny_http = "0.12"
 serde_json = "1"
 open = "5"
+
+# Native file windows on Windows and macOS; elsewhere paths are typed.
+[target.'cfg(any(windows, target_os = "macos"))'.dependencies]
+rfd = { version = "0.18", default-features = false }

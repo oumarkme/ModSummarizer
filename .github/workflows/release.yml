@@ -1,7 +1,7 @@
-# On a version tag (v*): test, build the programs in parallel, then publish them as a GitHub release
-# with the version in each file name. Windows x64, Windows ARM64, and macOS Apple Silicon get the
-# Tauri window (crates/gui); Linux x64 gets the static command-line program (crates/app).
-# A manual run ("Run workflow") builds the programs and keeps them as artifacts without a release.
+# On a version tag (v*): test and build the programs (Windows x64 and ARM64, macOS Apple Silicon, Linux x64
+# command line) in parallel, then publish them as a GitHub release with the version in each file name.
+# A manual run ("Run workflow" on main) builds the same files without a release and fills the build cache that
+# later tag runs reuse.
 name: release
 on:
   push:
@@ -19,28 +19,29 @@ jobs:
         run: |
           grep -q "^version = \"${GITHUB_REF_NAME#v}\"" Cargo.toml
           test "$(cat VERSION)" = "${GITHUB_REF_NAME#v}"
+      - uses: Swatinem/rust-cache@v2
       - run: cargo fmt --check
-      # The default members leave out the window crate, which needs WebKitGTK on Linux.
-      - run: cargo clippy --all-targets -- -D warnings
-      - run: cargo test --release
+      - run: cargo clippy --workspace --all-targets -- -D warnings
+      - run: cargo test --workspace --release
   build:
-    needs: [test]
     strategy:
       matrix:
         include:
-          - {os: windows-latest, target: x86_64-pc-windows-msvc, name: windows_x64, pkg: modsummarizer-gui, bin: modsummarizer-gui, ext: .exe}
-          - {os: windows-latest, target: aarch64-pc-windows-msvc, name: windows_arm64, pkg: modsummarizer-gui, bin: modsummarizer-gui, ext: .exe}
-          - {os: macos-latest, target: aarch64-apple-darwin, name: macos_arm64, pkg: modsummarizer-gui, bin: modsummarizer-gui, ext: ""}
+          - {os: windows-latest, target: x86_64-pc-windows-msvc, name: windows_x64, ext: .exe}
+          - {os: windows-latest, target: aarch64-pc-windows-msvc, name: windows_arm64, ext: .exe}
+          - {os: macos-latest, target: aarch64-apple-darwin, name: macos_arm64, ext: ""}
           # Static (musl) so one file runs on any Linux distribution; use it as `ModSummarizer run`.
-          - {os: ubuntu-latest, target: x86_64-unknown-linux-musl, name: linux_x64, pkg: modsummarizer, bin: ModSummarizer, ext: ""}
+          - {os: ubuntu-latest, target: x86_64-unknown-linux-musl, name: linux_x64, ext: ""}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - run: rustup target add ${{ matrix.target }}
       - if: matrix.name == 'linux_x64'
         run: sudo apt-get install -y musl-tools
-      - run: cargo clippy --target ${{ matrix.target }} -p ${{ matrix.pkg }} -- -D warnings
-      - run: cargo build --release --target ${{ matrix.target }} -p ${{ matrix.pkg }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.target }}
+      - run: cargo build --release --target ${{ matrix.target }} -p modsummarizer
         env:
           RUSTFLAGS: "${{ runner.os == 'Windows' && '-C target-feature=+crt-static' || '' }}"
       # macOS: also wrap the program in an app bundle so that it starts with a double click. The
@@ -50,9 +51,7 @@ jobs:
         run: |
           app=ModSummarizer.app
           mkdir -p "$app/Contents/MacOS"
-          mkdir -p "$app/Contents/Resources"
-          cp target/${{ matrix.target }}/release/modsummarizer-gui "$app/Contents/MacOS/ModSummarizer"
-          cp crates/gui/icons/icon.icns "$app/Contents/Resources/icon.icns"
+          cp target/${{ matrix.target }}/release/ModSummarizer "$app/Contents/MacOS/ModSummarizer"
           cat > "$app/Contents/Info.plist" <<PLIST
           <?xml version="1.0" encoding="UTF-8"?>
           <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -62,7 +61,6 @@ jobs:
             <key>CFBundleDisplayName</key><string>ModSummarizer</string>
             <key>CFBundleIdentifier</key><string>org.modsummarizer.app</string>
             <key>CFBundleExecutable</key><string>ModSummarizer</string>
-            <key>CFBundleIconFile</key><string>icon</string>
             <key>CFBundlePackageType</key><string>APPL</string>
             <key>CFBundleVersion</key><string>$(cat VERSION)</string>
             <key>CFBundleShortVersionString</key><string>$(cat VERSION)</string>
@@ -82,9 +80,9 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.name }}
-          path: target/${{ matrix.target }}/release/${{ matrix.bin }}${{ matrix.ext }}
+          path: target/${{ matrix.target }}/release/ModSummarizer${{ matrix.ext }}
   release:
-    needs: [build]
+    needs: [test, build]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     permissions:
@@ -96,8 +94,8 @@ jobs:
         env: {GH_TOKEN: "${{ github.token }}"}
         run: |
           mkdir out
-          cp artifacts/windows_x64/modsummarizer-gui.exe "out/ModSummarizer_${GITHUB_REF_NAME}_windows_x64.exe"
-          cp artifacts/windows_arm64/modsummarizer-gui.exe "out/ModSummarizer_${GITHUB_REF_NAME}_windows_arm64.exe"
+          cp artifacts/windows_x64/ModSummarizer.exe "out/ModSummarizer_${GITHUB_REF_NAME}_windows_x64.exe"
+          cp artifacts/windows_arm64/ModSummarizer.exe "out/ModSummarizer_${GITHUB_REF_NAME}_windows_arm64.exe"
           cp artifacts/macos_app/ModSummarizer.app.zip "out/ModSummarizer_${GITHUB_REF_NAME}_macos_arm64.app.zip"
           cp artifacts/linux_x64/ModSummarizer "out/ModSummarizer_${GITHUB_REF_NAME}_linux_x64"
           chmod +x "out/ModSummarizer_${GITHUB_REF_NAME}_linux_x64"

@@ -15,7 +15,7 @@ use modsum_core::report::{default_file_name, free_path, write, ReportInfo};
 use modsum_core::run::run;
 use serde_json::{json, Map, Value};
 
-use modsummarizer::{parse_form, VERSION};
+use super::{parse_form, VERSION};
 
 const HELP: &str = "\
 ModSummarizer run: summarize base modifications in target regions into one Excel file

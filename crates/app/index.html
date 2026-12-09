@@ -276,24 +276,10 @@
 
 <script>
 const $ = (id) => document.getElementById(id);
-// Inside the Tauri program the page talks to Rust through `invoke`; in a browser it uses local HTTP.
-const TAURI = window.__TAURI__ && window.__TAURI__.core;
-async function call(method, url, body) {
-  if (TAURI) {
-    const [code, j] = await TAURI.invoke('api', {method, url, body: body || {}});
-    if (code >= 400) throw new Error((j && j.error) || 'Error ' + code);
-    return j;
-  }
-  const r = await fetch(url, method === 'GET' ? {} : {
-    method, headers: {'Content-Type': 'application/json', 'X-ModSummarizer': '1'},
-    body: JSON.stringify(body || {})
-  });
-  const j = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error(j.error || r.statusText);
-  return j;
-}
-const post = (url, body) => call('POST', url, body);
-const get = (url) => call('GET', url);
+const post = (url, body) => fetch(url, {
+  method: 'POST', headers: {'Content-Type': 'application/json', 'X-ModSummarizer': '1'},
+  body: JSON.stringify(body || {})
+}).then(async (r) => { const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error(j.error || r.statusText); return j; });
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'}[c]));
 
 const TEXT = ['bins', 'case', 'files', 'reference', 'targets', 'mods_other', 'motifs', 'thresholds', 'percentile',
@@ -336,7 +322,7 @@ function setOptions(o) {
 }
 
 let dialogs = false, ORIGINAL = null, defaults = {options: null, references: [], default_reference: '', regions: []};
-get('/api/info').then((info) => {
+fetch('/api/info').then((r) => r.json()).then((info) => {
   $('ver').textContent = 'v' + info.version;
   dialogs = info.dialogs;
   if (!dialogs) document.querySelectorAll('.pick').forEach((b) => b.style.display = 'none');
@@ -597,7 +583,7 @@ $('stop').onclick = () => post('/api/stop', {id: jobId}).catch(() => {});
 
 async function status() {
   let s;
-  try { s = await get('/api/status?id=' + jobId); } catch (e) { return; }
+  try { s = await (await fetch('/api/status?id=' + jobId)).json(); } catch (e) { return; }
   $('log').textContent = s.log.join('\n');
   $('log').scrollTop = $('log').scrollHeight;
   if (!s.done) return;
@@ -630,15 +616,12 @@ function showPreview(p) {
 $('openFile').onclick = () => post('/api/open', {path: $('outPath').textContent}).catch((e) => $('err').textContent = e.message);
 $('openDir').onclick = () => post('/api/open', {path: $('outPath').textContent, folder: true}).catch((e) => $('err').textContent = e.message);
 
-// In a browser the program quits a few seconds after the page closes; the Tauri window needs no
-// ping because closing the window ends the program.
-if (!TAURI) {
-  const ping = () => fetch('/api/ping', {method: 'POST'}).catch(() => {});
-  ping();
-  setInterval(ping, 10000);
-  addEventListener('pagehide', () => navigator.sendBeacon('/api/bye'));
-  addEventListener('pageshow', ping);
-}
+// The app quits a few seconds after the page closes.
+const ping = () => fetch('/api/ping', {method: 'POST'}).catch(() => {});
+ping();
+setInterval(ping, 10000);
+addEventListener('pagehide', () => navigator.sendBeacon('/api/bye'));
+addEventListener('pageshow', ping);
 </script>
 </body>
 </html>
