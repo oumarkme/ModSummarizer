@@ -6,7 +6,7 @@ workbook or to CSV files. It reads the `MM` and `ML` tags directly, runs as one 
 program with a browser-based interface or as a command-line tool, and keeps all data on the local
 machine.
 
-Status: experimental. Version 0.7.1. License: GPL-3.0-or-later.
+Status: experimental. Version 0.7.2. License: GPL-3.0-or-later.
 
 ## Features
 

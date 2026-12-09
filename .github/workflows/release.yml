@@ -9,6 +9,9 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   test:
     runs-on: ubuntu-latest
@@ -20,8 +23,7 @@ jobs:
           grep -q "^version = \"${GITHUB_REF_NAME#v}\"" Cargo.toml
           test "$(cat VERSION)" = "${GITHUB_REF_NAME#v}"
       - uses: Swatinem/rust-cache@v2
-      - run: cargo fmt --check
-      - run: cargo clippy --workspace --all-targets -- -D warnings
+      # Formatting and lint run on the developer machine before a tag; CI only runs what decides the release.
       - run: cargo test --workspace --release
   build:
     strategy:

@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ModSummarizer</title>
+<meta name="description" content="Summarize DNA base modifications (MM and ML tags) in target regions of CRAM or BAM files into Excel or CSV, locally.">
+<style>
+  :root { --accent: #0072B2; --ink: #1d2733; --muted: #5b6673; --line: #dde3ea; --bg: #f7f9fb; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 16px/1.6 system-ui, -apple-system, "Segoe UI", "Noto Sans", sans-serif; color: var(--ink); background: #fff; }
+  header { background: var(--bg); border-bottom: 1px solid var(--line); }
+  .wrap { max-width: 860px; margin: 0 auto; padding: 0 20px; }
+  header .wrap { padding-top: 48px; padding-bottom: 40px; }
+  h1 { margin: 0 0 8px; font-size: 2.2rem; letter-spacing: -0.5px; }
+  h2 { margin: 40px 0 12px; font-size: 1.35rem; border-bottom: 1px solid var(--line); padding-bottom: 6px; }
+  p { margin: 0 0 12px; }
+  .tag { color: var(--muted); font-size: 1.1rem; margin-bottom: 20px; }
+  a { color: var(--accent); }
+  .btn { display: inline-block; background: var(--accent); color: #fff; padding: 10px 18px; border-radius: 6px; text-decoration: none; font-weight: 600; margin-right: 8px; }
+  .btn.alt { background: #fff; color: var(--accent); border: 1px solid var(--accent); }
+  table { border-collapse: collapse; width: 100%; margin: 8px 0 16px; }
+  th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { background: var(--bg); }
+  code, pre { font-family: ui-monospace, "SF Mono", Consolas, monospace; font-size: 0.92em; }
+  code { background: var(--bg); padding: 1px 5px; border-radius: 4px; }
+  pre { background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 12px 14px; overflow-x: auto; }
+  ul { padding-left: 22px; margin: 0 0 12px; }
+  footer { margin: 48px 0 32px; color: var(--muted); font-size: 0.9rem; }
+</style>
+</head>
+<body>
+<header>
+  <div class="wrap">
+    <h1>ModSummarizer</h1>
+    <p class="tag">Summarize DNA base modifications in target regions of CRAM or BAM files, and write them to Excel or CSV.</p>
+    <a class="btn" href="https://github.com/oumarkme/ModSummarizer/releases/latest">Download</a>
+    <a class="btn alt" href="https://github.com/oumarkme/ModSummarizer">Source code</a>
+  </div>
+</header>
+<main class="wrap">
+
+<h2>What it does</h2>
+<p>ModSummarizer reads the <code>MM</code> and <code>ML</code> tags of aligned, indexed CRAM or BAM files and reports, for each
+region you enter, how many calls were valid, modified, and filtered at every position. It runs as one self-contained
+program on your own computer. No data leave the machine.</p>
+<ul>
+  <li>Per-region and per-position modification frequencies for one or many alignment files.</li>
+  <li>Haplotype-resolved results from the <code>HP</code> tag, with a test of haplotype 1 against haplotype 2.</li>
+  <li>Comparison of designated case samples with all other samples (z-score and Fisher's exact test).</li>
+  <li>Position-by-sample matrix with heat map, line charts, and fixed-size windows; Wilson 95% confidence intervals.</li>
+  <li>Fixed, per-modification, and sample-estimated call-probability thresholds, each in its own columns.</li>
+</ul>
+
+<h2>Download</h2>
+<p>Take the file for your system from the <a href="https://github.com/oumarkme/ModSummarizer/releases/latest">latest release</a>.
+No other software is needed.</p>
+<table>
+  <tr><th>System</th><th>File</th></tr>
+  <tr><td>Windows, x64</td><td><code>ModSummarizer_vX.Y.Z_windows_x64.exe</code></td></tr>
+  <tr><td>Windows, ARM64</td><td><code>ModSummarizer_vX.Y.Z_windows_arm64.exe</code></td></tr>
+  <tr><td>macOS, Apple Silicon</td><td><code>ModSummarizer_vX.Y.Z_macos_arm64.app.zip</code></td></tr>
+  <tr><td>Linux, x64 (command line)</td><td><code>ModSummarizer_vX.Y.Z_linux_x64</code></td></tr>
+</table>
+<p>The programs are not code-signed, so each system warns at the first start.</p>
+<ul>
+  <li><b>Windows:</b> select "More info", then "Run anyway".</li>
+  <li><b>macOS:</b> unzip, move <code>ModSummarizer.app</code> to Applications, and open it once. Then open System Settings,
+  Privacy &amp; Security, and select <b>Open Anyway</b> next to the message about ModSummarizer.</li>
+</ul>
+
+<h2>Quick start</h2>
+<ol>
+  <li>Start the program. The interface opens in your web browser.</li>
+  <li>Add CRAM or BAM files. The index (<code>.crai</code>, <code>.bai</code>, or <code>.csi</code>) must be in the same folder.</li>
+  <li>Select the reference FASTA used for the alignment.</li>
+  <li>Enter regions, one per line, for example <code>OCT4 chr6:31,180,592-31,180,800</code>.</li>
+  <li>Select <b>RUN</b>. The result is saved to your Downloads folder by default.</li>
+</ol>
+<p>The same analysis runs without a browser:</p>
+<pre>ModSummarizer run -i sample1.cram -i sample2.bam -r genome.fa \
+  -R "OCT4 chr6:31,180,592-31,180,800" -o results/ --threshold 0.75,0.9</pre>
+
+<h2>Output</h2>
+<p>One Excel workbook (or one CSV file per sheet) with a <code>summary</code> sheet and optional <code>sites</code>,
+<code>matrix</code>, <code>charts</code>, <code>allele</code>, <code>compare</code>, and <code>bins</code> sheets. Every sheet that
+refers to regions starts with the columns <code>region</code>, <code>chrom</code>, <code>start</code> (1-based), and <code>end</code>.
+An existing file is never replaced.</p>
+
+<h2>Methods and limits</h2>
+<p>An <code>ML</code> value <i>x</i> is converted to the probability (<i>x</i> + 0.5) / 256, and a call below the threshold counts as
+filtered. Percent modified is modified calls divided by valid calls at each position. The counts were checked against an
+independent implementation. P values assume independent calls, so use them to rank differences, not as formal evidence.
+The macOS and Windows ARM64 programs are built by the release workflow but have not been run on those systems.
+See the <a href="https://github.com/oumarkme/ModSummarizer#readme">README</a> for details.</p>
+
+<footer>ModSummarizer is distributed under GPL-3.0-or-later. It is intended for research use and is not a diagnostic device.
+Report problems in the <a href="https://github.com/oumarkme/ModSummarizer/issues">Issues</a> of the repository.</footer>
+</main>
+</body>
+</html>
