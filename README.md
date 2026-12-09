@@ -6,7 +6,7 @@ workbook or to CSV files. It reads the `MM` and `ML` tags directly, runs as one 
 program with a browser-based interface or as a command-line tool, and keeps all data on the local
 machine.
 
-Status: experimental. Version 0.7.3. License: GPL-3.0-or-later.
+Status: experimental. Version 0.7.4. License: GPL-3.0-or-later.
 
 ## Features
 
@@ -23,15 +23,15 @@ Status: experimental. Version 0.7.3. License: GPL-3.0-or-later.
 
 ## Installation
 
-Download the file for your system from the Releases page of the repository. No further software
-is required.
+Download the file for your system (latest release: v0.7.1; older versions are on the Releases page of
+the repository). No further software is required.
 
 | System | File |
 |---|---|
-| Windows, x64 | `ModSummarizer_vX.Y.Z_windows_x64.exe` |
-| Windows, ARM64 | `ModSummarizer_vX.Y.Z_windows_arm64.exe` |
-| macOS, Apple Silicon | `ModSummarizer_vX.Y.Z_macos_arm64.app.zip` |
-| Linux, x64 (command line) | `ModSummarizer_vX.Y.Z_linux_x64` |
+| Windows, x64 | [`ModSummarizer_v0.7.1_windows_x64.exe`](https://github.com/oumarkme/ModSummarizer/releases/download/v0.7.1/ModSummarizer_v0.7.1_windows_x64.exe) |
+| Windows, ARM64 | [`ModSummarizer_v0.7.1_windows_arm64.exe`](https://github.com/oumarkme/ModSummarizer/releases/download/v0.7.1/ModSummarizer_v0.7.1_windows_arm64.exe) |
+| macOS, Apple Silicon | [`ModSummarizer_v0.7.1_macos_arm64.app.zip`](https://github.com/oumarkme/ModSummarizer/releases/download/v0.7.1/ModSummarizer_v0.7.1_macos_arm64.app.zip) |
+| Linux, x64 (command line) | [`ModSummarizer_v0.7.1_linux_x64`](https://github.com/oumarkme/ModSummarizer/releases/download/v0.7.1/ModSummarizer_v0.7.1_linux_x64) |
 
 The programs are not code-signed or notarized, so each system warns at the first start.
 
