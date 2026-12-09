@@ -474,7 +474,13 @@ $('regionSelect').onchange = () => {
   const r = regs[Number($('regionSelect').value)];
   if ($('regionSelect').value === '' || !r) return;
   const have = $('targets').value.replace(/\s+$/, '');
-  $('targets').value = (have ? have + '\n' : '') + r.text.trim();
+  // A list of one region without a label of its own is named after the list.
+  const lines = r.text.split(/\r?\n/).map((l) => l.trim()).filter((l) => l && !l.startsWith('#'));
+  let text = r.text.trim();
+  if (lines.length === 1 && lines[0].split(/\s+/).length === 1) {
+    text = lines[0] + ' ' + r.name.trim().replace(/\s+/g, '_');
+  }
+  $('targets').value = (have ? have + '\n' : '') + text;
   $('regionSelect').value = '';
   check();
 };

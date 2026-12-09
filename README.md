@@ -1,7 +1,7 @@
 # ModSummarizer
 
 Base modifications (5mC, 5hmC, 6mA, and others) in target regions of Oxford Nanopore CRAM or BAM
-files, written to one Excel file. Version 0.5.0, experimental, GPL-3.0-or-later license.
+files, written to one Excel file. Version 0.5.1, experimental, GPL-3.0-or-later license.
 
 ModSummarizer is a single small program with a page that opens in your web browser. It reads the
 `MM`/`ML` tags itself, so you do not need modkit, samtools, Linux, or a container. Files stay on
