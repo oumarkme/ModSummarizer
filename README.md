@@ -1,0 +1,110 @@
+# ModSummarizer
+
+Base modifications (5mC, 5hmC, 6mA, and others) in target regions of Oxford Nanopore CRAM or BAM
+files, written to one Excel file. Version 0.1.0, experimental, MIT license.
+
+ModSummarizer is a single small program with a page that opens in your web browser. It reads the
+`MM`/`ML` tags itself, so you do not need modkit, samtools, Linux, or a container. Files stay on
+your computer.
+
+## Install
+
+Download the file for your system from the repository's Releases page. Nothing else to install.
+
+| System | File |
+|---|---|
+| Windows, 64-bit Intel or AMD | `ModSummarizer_vX.Y.Z_windows_x64.exe` |
+| Windows on ARM | `ModSummarizer_vX.Y.Z_windows_arm64.exe` |
+| macOS, Apple Silicon | `ModSummarizer_vX.Y.Z_macos_arm64` |
+
+The programs are not code-signed. Windows SmartScreen may warn at the first start ("More info",
+then "Run anyway"). On macOS run `chmod +x <file>` and `xattr -d com.apple.quarantine <file>` once.
+
+## Quick start
+
+1. Start the program. The page opens in your browser.
+2. Add one or more CRAM or BAM files. Each index (`.crai`, `.bai`, or `.csi`) must be in the same
+   folder.
+3. Choose the reference FASTA that the reads were aligned to (hg38, T2T-CHM13, or any other).
+4. Type the target regions, one per line, for example `OCT4 chr6:31,180,592-31,180,800`.
+5. Press **RUN**. The Excel file is saved to the folder shown on the page.
+
+Close the browser tab to quit.
+
+## Input
+
+* **Reads**: aligned, indexed CRAM or BAM with `MM` and `ML` tags. Haplotype columns need `HP`
+  tags (from a phasing tool).
+* **Reference**: FASTA, ideally with `.fai` next to it. Gzipped FASTA needs bgzip and `.gzi`.
+* **Regions**: `chr6:31180692-31180800`, `6:31180692-31180800`, or with thousands separators.
+  Positions are 1-based and inclusive, as in IGV and samtools. `modkit --region` reads the same
+  numbers with a 0-based start, so it begins one base later. An optional word is used as a label.
+  Gene names are not looked up.
+
+## Options on the page
+
+* **Counting**: modifications; CpG, every position, or a motif (IUPAC codes); combined strands;
+  combined modifications; read-edge filter; secondary and supplementary alignments; soft masking.
+* **Filtering** (each choice adds its own columns): fixed thresholds, per-modification thresholds,
+  a percentile estimated per sample and region, or no filtering.
+* **Excel contents**: haplotype tracks, summary columns, decimals, a minimum number of calls per
+  site, and the `sites` and `notes` sheets.
+
+## Defaults
+
+The **Defaults** button (top right) opens a window for things you use again and again. Nothing
+here is needed for a first run.
+
+* **My reference genomes**: a short name and a FASTA file for each genome; one starts filled in.
+* **My region lists**: named lists of regions that you add to the Target regions box with one click.
+  You can also save the regions you just typed under a name.
+* **My usual choices**: set steps 4 to 6 the way you like them, then copy them as your start-up
+  choices. "Go back to the original choices" undoes this.
+
+Changes are kept only after you press Save. Files and regions of a run are not remembered.
+
+## Output
+
+| Sheet | Contents |
+|---|---|
+| `summary` | One row per file and region: depth, read counts, and pooled values per haplotype and filter |
+| `sites` | One row per position, haplotype, filter, and modification, with the counts of a bedMethyl row |
+| `notes` | Settings, column definitions, and the equivalent `modkit pileup` command |
+
+An existing file is never replaced; a number is added to the new name.
+
+## Method
+
+1. Read only the records that overlap each region through the index
+   ([noodles](https://github.com/zaeleus/noodles)); several files run in parallel.
+2. Parse `MM`/`ML` as defined in the
+   [SAM optional fields specification](https://samtools.github.io/hts-specs/SAMtags.pdf).
+3. Call each base as its most likely state. An `ML` value *x* counts as probability
+   (*x* + 0.5) / 256, and a call below the threshold counts as `fail`.
+4. Count per position as in a
+   [modkit](https://github.com/nanoporetech/modkit) `pileup` bedMethyl row.
+
+Counts matched modkit 0.6.4 on the tested data for fixed thresholds, no filtering, and the
+estimated threshold ([RESULTS.md](RESULTS.md)). Known limits:
+
+* The estimated (percentile) threshold uses all calls at the reported positions. modkit samples up
+  to 10,042 reads, so on a large region it can differ slightly.
+* Duplex (`C-m`) calls are ignored.
+* modkit options not offered: BED position lists, separate threshold-sampling regions, bedRMod
+  output, and `pileup-hemi`.
+
+## Build and test
+
+Rust 1.100 (pinned in `rust-toolchain.toml`).
+
+```sh
+cargo test --workspace --release
+cargo run --release -p modsummarizer
+scripts/build_windows.sh x64          # Windows exe from Linux or WSL, needs cargo-xwin
+```
+
+Pushing a tag `vX.Y.Z` makes GitHub Actions build the three programs and publish a release.
+`scripts/compare_modkit.sh` repeats the comparison with modkit.
+
+Report problems in the repository's Issues. ModSummarizer is for research use and is not a
+diagnostic device.

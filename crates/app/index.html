@@ -1,0 +1,553 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ModSummarizer</title>
+<style>
+  :root {
+    --blue: #0072B2; --green: #009E73; --red: #D55E00; --orange: #E69F00;
+    --ink: #1f1f1f; --muted: #666; --line: #d9d9d9; --soft: #f4f4f4; --bg: #fafafa;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 14px/1.45 "Segoe UI", system-ui, -apple-system, sans-serif; color: var(--ink); background: var(--bg); }
+  header { background: #fff; border-bottom: 1px solid var(--line); padding: 12px 24px; display: flex; align-items: baseline; gap: 12px; }
+  header h1 { margin: 0; font-size: 20px; }
+  header span { color: var(--muted); }
+  main { max-width: 1040px; margin: 0 auto; padding: 16px 24px 48px; }
+  section { background: #fff; border: 1px solid var(--line); border-radius: 8px; padding: 14px 18px; margin-bottom: 14px; }
+  h2 { font-size: 15px; margin: 0 0 10px; display: flex; align-items: center; gap: 8px; }
+  h2 .n { background: var(--blue); color: #fff; border-radius: 50%; width: 22px; height: 22px; display: inline-flex; align-items: center; justify-content: center; font-size: 12px; }
+  h3 { font-size: 13px; margin: 12px 0 6px; color: #333; }
+  label { cursor: pointer; }
+  textarea, input[type=text], input[type=number] { font: 13px/1.4 Consolas, "Cascadia Mono", monospace; border: 1px solid var(--line); border-radius: 5px; padding: 6px 8px; width: 100%; background: #fff; }
+  input[type=number] { width: 80px; }
+  input.short { width: 110px; }
+  textarea { resize: vertical; min-height: 64px; }
+  textarea:focus, input:focus { outline: 2px solid #9cc7e4; border-color: var(--blue); }
+  .row { display: flex; gap: 8px; align-items: center; }
+  .row > .grow { flex: 1; }
+  button { font: inherit; border: 1px solid var(--line); background: #fff; border-radius: 5px; padding: 6px 12px; cursor: pointer; white-space: nowrap; }
+  button:hover { border-color: var(--blue); }
+  button.primary { background: var(--blue); color: #fff; border-color: var(--blue); font-weight: 600; padding: 9px 28px; font-size: 15px; }
+  button.primary:disabled { background: #9db9cc; border-color: #9db9cc; cursor: default; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 4px 16px; }
+  .opts { display: flex; flex-wrap: wrap; gap: 4px 18px; align-items: center; }
+  .hint { color: var(--muted); font-size: 12.5px; margin: 4px 0 0; }
+  .status { font-size: 12.5px; margin-top: 6px; }
+  .status div { padding: 1px 0; }
+  .ok { color: var(--green); }
+  .bad { color: var(--red); }
+  .warn { color: #9a6700; }
+  details > summary { cursor: pointer; font-weight: 600; font-size: 13px; margin: 6px 0; }
+  .cols2 { display: grid; grid-template-columns: 1fr 1fr; gap: 0 28px; }
+  @media (max-width: 760px) { .cols2 { grid-template-columns: 1fr; } }
+  .runbar { display: flex; gap: 12px; align-items: center; }
+  #log { font: 12px/1.4 Consolas, monospace; background: var(--soft); border-radius: 5px; padding: 8px 10px; max-height: 180px; overflow: auto; white-space: pre-wrap; margin-top: 10px; display: none; }
+  table { border-collapse: collapse; font-size: 12.5px; margin-top: 10px; width: 100%; }
+  th, td { border-bottom: 1px solid var(--line); padding: 4px 8px; text-align: right; white-space: nowrap; }
+  th { background: var(--soft); font-weight: 600; }
+  td:first-child, th:first-child, td.l, th.l { text-align: left; }
+  .tablewrap { overflow-x: auto; }
+  .err { color: var(--red); margin-top: 8px; white-space: pre-wrap; }
+  dialog { border: 1px solid var(--line); border-radius: 10px; padding: 0; width: min(860px, 94vw); max-height: 90vh; box-shadow: 0 10px 40px rgba(0,0,0,.25); }
+  dialog::backdrop { background: rgba(0,0,0,.35); }
+  .dlg-head { padding: 14px 20px; border-bottom: 1px solid var(--line); display: flex; align-items: center; }
+  .dlg-head h2 { margin: 0; font-size: 17px; }
+  .dlg-body { padding: 6px 20px 14px; overflow-y: auto; max-height: calc(90vh - 130px); }
+  .dlg-foot { padding: 12px 20px; border-top: 1px solid var(--line); display: flex; gap: 10px; justify-content: flex-end; align-items: center; background: var(--soft); }
+  .dlg-foot .grow { flex: 1; }
+  .dsec { margin: 16px 0 6px; }
+  .dsec h3 { font-size: 14px; margin: 0 0 2px; }
+  .item { display: grid; grid-template-columns: 150px 1fr auto auto auto; gap: 6px; align-items: start; margin-top: 6px; }
+  .item.regions { grid-template-columns: 150px 1fr auto; }
+  .item input[type=text], .item textarea { font-family: inherit; }
+  .item textarea { min-height: 54px; font-family: Consolas, monospace; }
+  .mini { font-size: 12.5px; padding: 3px 9px; }
+  .x { color: var(--red); }
+  .empty { color: var(--muted); font-style: italic; margin: 6px 0; }
+  .saveRow { display: none; gap: 6px; align-items: center; margin-top: 6px; }
+  .pill { display: inline-block; background: var(--soft); border: 1px solid var(--line); border-radius: 10px; padding: 0 8px; font-size: 12px; margin-right: 4px; }
+</style>
+</head>
+<body>
+<header><h1>ModSummarizer</h1><span>base modifications in target regions &rarr; Excel</span><span style="margin-left:auto"></span><button id="openDefaults" title="Save your usual reference genome, regions, and choices">&#9881; Defaults</button><span id="ver"></span></header>
+<main>
+
+<section>
+  <h2><span class="n">1</span>Alignment files (CRAM or BAM)</h2>
+  <div class="row" style="align-items:flex-start">
+    <textarea id="files" class="grow" rows="3" placeholder="One path per line, for example&#10;D:\data\sample1.cram"></textarea>
+    <div style="display:flex;flex-direction:column;gap:6px">
+      <button id="addFiles" class="pick">Add files&hellip;</button>
+      <button id="clearFiles">Clear</button>
+    </div>
+  </div>
+  <p class="hint">The index (.crai, .bai, or .csi) must be in the same folder. Several files give one row each.</p>
+  <div id="filesStatus" class="status"></div>
+</section>
+
+<section>
+  <h2><span class="n">2</span>Reference genome (FASTA)</h2>
+  <div class="row" id="refPickRow" style="display:none;margin-bottom:6px"><span>My genomes:</span><select id="refSelect"></select><span class="hint">or choose another file below</span></div>
+  <div class="row">
+    <input type="text" id="reference" class="grow" placeholder="The FASTA the reads were aligned to, for example D:\ref\hg38.fa">
+    <button id="pickRef" class="pick">Choose&hellip;</button>
+  </div>
+  <p class="hint">Coordinates follow this reference (for example hg38 or T2T). A .fai index next to it makes reading fast.</p>
+  <div id="refStatus" class="status"></div>
+</section>
+
+<section>
+  <h2><span class="n">3</span>Target regions</h2>
+  <textarea id="targets" rows="3" placeholder="OCT4 chr6:31,180,692-31,180,800&#10;chr11:1998336-1998633 H19"></textarea>
+  <p class="hint">One region per line: <code>chr6:31180692-31180800</code>, <code>6:31180692-31180800</code>, or <code>chr6:31,180,692-31,180,800</code>. Positions are 1-based and inclusive, as shown in IGV or the UCSC browser. A word before or after the region is a label for the file name and the table.</p>
+  <div class="row" style="margin-top:6px">
+    <select id="regionSelect" style="display:none"></select>
+    <button id="saveRegionsBtn" class="mini">Save these regions for later&hellip;</button>
+  </div>
+  <div class="saveRow" id="saveRegionsRow"><span>Name:</span><input type="text" id="regionName" style="width:220px" placeholder="for example Imprinting genes"><button id="regionSaveGo" class="mini">Save</button><button id="regionSaveCancel" class="mini">Cancel</button></div>
+  <div id="targetsStatus" class="status"></div>
+</section>
+
+<section>
+  <h2><span class="n">4</span>What to count</h2>
+  <div class="cols2">
+    <div>
+      <h3>Modifications</h3>
+      <div class="opts">
+        <label><input type="checkbox" name="mods" value="5mC" checked> 5mC</label>
+        <label><input type="checkbox" name="mods" value="5hmC" checked> 5hmC</label>
+        <label><input type="checkbox" name="mods" value="6mA"> 6mA</label>
+        <label><input type="checkbox" name="mods" value="4mC"> 4mC</label>
+      </div>
+      <div class="row" style="margin-top:6px"><span>Other:</span><input type="text" id="mods_other" class="grow" placeholder="for example C:f, A:17596"></div>
+      <div id="modsSeen" class="hint"></div>
+      <h3>Sequence context</h3>
+      <div class="opts">
+        <label><input type="radio" name="context" value="cpg" checked> CpG only</label>
+        <label><input type="radio" name="context" value="all"> Every position of the base</label>
+        <label><input type="radio" name="context" value="motif"> Motif:</label>
+        <input type="text" id="motifs" class="short" placeholder="GATC 1">
+      </div>
+      <div class="opts" style="margin-top:6px">
+        <label title="Add the counts of both strands of a CpG (or another motif that reads the same on both strands)"><input type="checkbox" id="combine_strands" checked> Combine the two strands</label>
+        <label title="Count 5mC and 5hmC (and others) together as 'modified'"><input type="checkbox" id="combine_mods"> Combine modifications</label>
+      </div>
+    </div>
+    <div>
+      <h3>Call filtering <span class="hint">(each choice adds its own columns)</span></h3>
+      <div class="opts" style="flex-direction:column;align-items:flex-start;gap:6px">
+        <label><input type="checkbox" id="use_threshold" checked> Fixed threshold <input type="text" id="thresholds" class="short" value="0.75" title="One or more values from 0 to 1, comma-separated"></label>
+        <label><input type="checkbox" id="use_nofilter" checked> No filtering</label>
+        <label><input type="checkbox" id="use_estimate"> Estimate per sample: lowest <input type="number" id="percentile" value="10" min="0" max="99" step="1">% of calls fail, at most <input type="text" id="max_threshold" class="short" placeholder="no limit" style="width:80px"></label>
+      </div>
+      <div class="row" style="margin-top:8px"><span title="Pass thresholds for single modifications, used with the fixed or estimated threshold">Per modification:</span><input type="text" id="mod_thresholds" class="grow" placeholder="for example h:0.8"></div>
+      <details>
+        <summary>More read options</summary>
+        <div class="opts">
+          <label>Ignore calls within <input type="number" id="edge5" value="0" min="0"> bases of the read start and <input type="number" id="edge3" value="0" min="0"> of the end</label>
+          <label><input type="checkbox" id="non_primary"> Use secondary and supplementary alignments too</label>
+          <label><input type="checkbox" id="mask"> Skip soft-masked (lowercase) reference positions</label>
+        </div>
+      </details>
+    </div>
+  </div>
+</section>
+
+<section>
+  <h2><span class="n">5</span>What to put in the Excel file</h2>
+  <div class="cols2">
+    <div>
+      <h3>Reads</h3>
+      <div class="opts">
+        <label><input type="checkbox" id="hap_combined" checked> All reads</label>
+        <label><input type="checkbox" id="hap1" checked> Haplotype 1</label>
+        <label><input type="checkbox" id="hap2" checked> Haplotype 2</label>
+      </div>
+      <p class="hint" id="hpHint">Haplotypes come from the HP tag of phased reads.</p>
+      <h3>Sheets</h3>
+      <div class="opts">
+        <label><input type="checkbox" checked disabled> summary</label>
+        <label><input type="checkbox" id="sheet_sites" checked> sites (one row per position)</label>
+        <label><input type="checkbox" id="sheet_notes" checked> notes (settings, definitions)</label>
+      </div>
+    </div>
+    <div>
+      <h3>Summary columns</h3>
+      <div class="grid" style="grid-template-columns:1fr 1fr">
+        <label><input type="checkbox" id="col_pct" checked> % per modification</label>
+        <label><input type="checkbox" id="col_counts"> Call counts</label>
+        <label><input type="checkbox" id="col_n_sites" checked> Number of sites</label>
+        <label><input type="checkbox" id="col_mean_cov" checked> Mean calls per site</label>
+        <label><input type="checkbox" id="col_depth" checked> Mean depth</label>
+        <label><input type="checkbox" id="col_reads" checked> Read counts</label>
+        <label><input type="checkbox" id="col_filtered" checked> % calls filtered</label>
+        <label><input type="checkbox" id="col_file" checked> File path</label>
+      </div>
+      <div class="opts" style="margin-top:8px">
+        <label>Decimals <input type="number" id="decimals" value="2" min="0" max="6"></label>
+        <label title="Positions with fewer valid calls are left out of the summary values; the sites sheet keeps them">Minimum calls per site <input type="number" id="min_cov" value="1" min="1"></label>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <h2><span class="n">6</span>Save to</h2>
+  <div class="row">
+    <input type="text" id="out_dir" class="grow" placeholder="Output folder">
+    <button id="pickOut" class="pick">Choose&hellip;</button>
+  </div>
+  <div class="row" style="margin-top:6px"><span>File name</span><input type="text" id="out_name" class="grow" placeholder="automatic"></div>
+  <p class="hint">An existing file is never replaced: a number is added to the new name.</p>
+</section>
+
+<section>
+  <div class="runbar">
+    <button id="run" class="primary">RUN</button>
+    <button id="stop" style="display:none">Stop</button>
+    <span id="runMsg" class="hint"></span>
+  </div>
+  <div id="err" class="err"></div>
+  <div id="log"></div>
+  <div id="result" style="display:none">
+    <div class="row" style="margin-top:10px">
+      <strong class="ok">Saved</strong><span id="outPath" class="grow" style="font-family:Consolas,monospace;font-size:12.5px"></span>
+      <button id="openFile">Open Excel file</button><button id="openDir">Open folder</button>
+    </div>
+    <div class="tablewrap"><table id="preview"></table></div>
+  </div>
+</section>
+</main>
+
+<dialog id="defaultsDlg">
+  <div class="dlg-head"><h2>Defaults</h2></div>
+  <div class="dlg-body">
+    <p class="hint">Things you use again and again can be saved here. They are filled in for you each time the app starts. You can still change anything on the main page for one run.</p>
+
+    <div class="dsec">
+      <h3>My reference genomes</h3>
+      <p class="hint">Give each genome a short name (for example hg38) and choose its FASTA file. The genome marked &ldquo;Start with this one&rdquo; is filled in when the app opens.</p>
+      <div id="dRefs"></div>
+      <button id="dAddRef" class="mini" style="margin-top:8px">+ Add a genome</button>
+    </div>
+
+    <div class="dsec">
+      <h3>My region lists</h3>
+      <p class="hint">A list can hold one region or many, one per line, for example <code>OCT4 chr6:31180592-31180800</code>. You can add a saved list to the Target regions box with one click.</p>
+      <div id="dRegions"></div>
+      <button id="dAddRegion" class="mini" style="margin-top:8px">+ Add a region list</button>
+    </div>
+
+    <div class="dsec">
+      <h3>My usual choices</h3>
+      <p class="hint">Set steps 4 to 6 on the main page the way you like them (which modifications, filters, Excel contents, and output folder), then press the first button. Files and regions are not part of this.</p>
+      <div class="row" style="margin-top:6px">
+        <button id="dUseNow">Use the choices now on the main page</button>
+        <button id="dOriginal">Go back to the original choices</button>
+      </div>
+      <div id="dOptStatus" class="hint" style="margin-top:6px"></div>
+    </div>
+  </div>
+  <div class="dlg-foot">
+    <span id="dMsg" class="grow hint"></span>
+    <button id="dCancel">Cancel</button>
+    <button id="dSave" class="primary" style="padding:6px 22px;font-size:14px">Save</button>
+  </div>
+</dialog>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const post = (url, body) => fetch(url, {
+  method: 'POST', headers: {'Content-Type': 'application/json', 'X-ModSummarizer': '1'},
+  body: JSON.stringify(body || {})
+}).then(async (r) => { const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error(j.error || r.statusText); return j; });
+const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'}[c]));
+
+const TEXT = ['files', 'reference', 'targets', 'mods_other', 'motifs', 'thresholds', 'percentile',
+  'max_threshold', 'mod_thresholds', 'edge5', 'edge3', 'out_dir', 'out_name', 'decimals', 'min_cov'];
+const BOOL = ['combine_strands', 'combine_mods', 'use_threshold', 'use_nofilter', 'use_estimate',
+  'non_primary', 'mask', 'hap_combined', 'hap1', 'hap2', 'sheet_sites', 'sheet_notes', 'col_pct',
+  'col_counts', 'col_n_sites', 'col_mean_cov', 'col_depth', 'col_reads', 'col_filtered', 'col_file'];
+// What "My usual choices" keeps: steps 4 to 6 without the file name.
+const OPTION_TEXT = ['mods_other', 'motifs', 'thresholds', 'percentile', 'max_threshold',
+  'mod_thresholds', 'edge5', 'edge3', 'out_dir', 'decimals', 'min_cov'];
+
+function form() {
+  const f = {};
+  TEXT.forEach((k) => f[k] = $(k).value);
+  BOOL.forEach((k) => f[k] = $(k).checked);
+  f.mods = [...document.querySelectorAll('input[name=mods]:checked')].map((e) => e.value);
+  f.context = document.querySelector('input[name=context]:checked').value;
+  return f;
+}
+
+function options() {
+  const f = form(), o = {};
+  OPTION_TEXT.forEach((k) => o[k] = f[k]);
+  BOOL.forEach((k) => o[k] = f[k]);
+  o.mods = f.mods; o.context = f.context;
+  return o;
+}
+
+function setOptions(o) {
+  if (!o) return;
+  OPTION_TEXT.forEach((k) => { if (typeof o[k] === 'string') $(k).value = o[k]; });
+  BOOL.forEach((k) => { if (typeof o[k] === 'boolean') $(k).checked = o[k]; });
+  if (Array.isArray(o.mods)) document.querySelectorAll('input[name=mods]').forEach((e) => e.checked = o.mods.includes(e.value));
+  const c = document.querySelector(`input[name=context][value="${o.context}"]`);
+  if (c) c.checked = true;
+}
+
+let dialogs = false, ORIGINAL = null, defaults = {options: null, references: [], default_reference: '', regions: []};
+fetch('/api/info').then((r) => r.json()).then((info) => {
+  $('ver').textContent = 'v' + info.version;
+  dialogs = info.dialogs;
+  if (!dialogs) document.querySelectorAll('.pick').forEach((b) => b.style.display = 'none');
+  $('out_dir').value = info.out_dir;
+  ORIGINAL = options();
+  const d = info.defaults || {};
+  defaults = {
+    options: d.options || null,
+    references: Array.isArray(d.references) ? d.references : [],
+    default_reference: d.default_reference || '',
+    regions: Array.isArray(d.regions) ? d.regions : [],
+  };
+  setOptions(defaults.options);
+  const first = defaults.references.find((r) => r.name === defaults.default_reference);
+  if (first) $('reference').value = first.path;
+  syncContext();
+  refreshLists();
+  check();
+});
+
+async function pick(kind, start) {
+  $('err').textContent = '';
+  try { return (await post('/api/pick', {kind, start})).paths || []; }
+  catch (e) { $('err').textContent = e.message; return []; }
+}
+$('addFiles').onclick = async () => {
+  const first = $('files').value.split('\n').find((l) => l.trim()) || '';
+  const got = await pick('alignments', first.trim());
+  if (!got.length) return;
+  const have = $('files').value.split('\n').map((l) => l.trim()).filter(Boolean);
+  got.forEach((p) => { if (!have.includes(p)) have.push(p); });
+  $('files').value = have.join('\n');
+  check();
+};
+$('clearFiles').onclick = () => { $('files').value = ''; check(); };
+$('pickRef').onclick = async () => { const p = await pick('reference', $('reference').value); if (p[0]) { $('reference').value = p[0]; check(); } };
+$('pickOut').onclick = async () => { const p = await pick('folder', $('out_dir').value); if (p[0]) $('out_dir').value = p[0]; };
+
+function syncContext() {
+  const ctx = document.querySelector('input[name=context]:checked').value;
+  $('combine_strands').disabled = ctx === 'all';
+  $('motifs').disabled = ctx !== 'motif';
+}
+document.querySelectorAll('input[name=context]').forEach((e) => e.onchange = syncContext);
+
+// Checks files, reference, and regions shortly after typing stops.
+let checkTimer = null, checkSeq = 0;
+function check() {
+  clearTimeout(checkTimer);
+  checkTimer = setTimeout(async () => {
+    const seq = ++checkSeq;
+    const f = form();
+    if (!f.files.trim() && !f.reference.trim() && !f.targets.trim()) return;
+    let r;
+    try { r = await post('/api/check', f); } catch (e) { return; }
+    if (seq !== checkSeq) return;
+    $('filesStatus').innerHTML = r.files.map((x) => x.error
+      ? `<div class="bad">&#10007; ${esc(x.path)}: ${esc(x.error)}</div>`
+      : `<div class="ok">&#10003; ${esc(x.name)} <span class="hint">(index ${esc(x.index.split(/[\\/]/).pop())})</span></div>`).join('');
+    $('refStatus').innerHTML = !r.reference ? '' : r.reference.note
+      ? `<div class="warn">${esc(r.reference.note)}</div>` : r.reference.error
+      ? `<div class="bad">&#10007; ${esc(r.reference.error)}</div>`
+      : `<div class="ok">&#10003; ${r.reference.contigs} sequences</div>`;
+    if (r.targets && r.targets.error) $('targetsStatus').innerHTML = `<div class="bad">&#10007; ${esc(r.targets.error)}</div>`;
+    else if (Array.isArray(r.targets)) $('targetsStatus').innerHTML = r.targets.map((t) =>
+      `<span class="pill">${t.label ? esc(t.label) + ': ' : ''}${esc(t.region)} (${t.length.toLocaleString()} bp)</span>`).join('');
+    $('out_name').placeholder = r.default_name ? 'automatic: ' + r.default_name : 'automatic';
+    $('modsSeen').innerHTML = r.mods_seen && r.mods_seen.length
+      ? 'Found in the first reads: ' + r.mods_seen.map(esc).join(', ') : '';
+    const anyRead = r.files.some((x) => x.reads_checked > 0);
+    $('hpHint').innerHTML = anyRead && !r.hp_seen
+      ? '<span class="warn">The first reads have no HP tag: haplotype columns will be empty.</span>'
+      : 'Haplotypes come from the HP tag of phased reads.';
+  }, 450);
+}
+['files', 'reference', 'targets'].forEach((k) => $(k).addEventListener('input', check));
+
+// ---- saved genomes and region lists on the main page
+function fillSelect(sel, first, items) {
+  sel.innerHTML = '';
+  const o0 = document.createElement('option'); o0.value = ''; o0.textContent = first; sel.appendChild(o0);
+  items.forEach((it, i) => { const o = document.createElement('option'); o.value = String(i); o.textContent = it.name; sel.appendChild(o); });
+}
+function refreshLists() {
+  const refs = defaults.references.filter((r) => r.name && r.path);
+  $('refPickRow').style.display = refs.length ? '' : 'none';
+  fillSelect($('refSelect'), 'Choose…', refs);
+  const at = refs.findIndex((r) => r.path === $('reference').value.trim());
+  $('refSelect').value = at >= 0 ? String(at) : '';
+  const regs = defaults.regions.filter((r) => r.name && r.text);
+  $('regionSelect').style.display = regs.length ? '' : 'none';
+  fillSelect($('regionSelect'), 'Add a saved region list…', regs);
+}
+$('refSelect').onchange = () => {
+  const refs = defaults.references.filter((r) => r.name && r.path);
+  const r = refs[Number($('refSelect').value)];
+  if ($('refSelect').value !== '' && r) { $('reference').value = r.path; check(); }
+};
+$('reference').addEventListener('input', refreshLists);
+$('regionSelect').onchange = () => {
+  const regs = defaults.regions.filter((r) => r.name && r.text);
+  const r = regs[Number($('regionSelect').value)];
+  if ($('regionSelect').value === '' || !r) return;
+  const have = $('targets').value.replace(/\s+$/, '');
+  $('targets').value = (have ? have + '\n' : '') + r.text.trim();
+  $('regionSelect').value = '';
+  check();
+};
+$('saveRegionsBtn').onclick = () => {
+  if (!$('targets').value.trim()) { $('err').textContent = 'Type some regions first, then save them.'; return; }
+  $('err').textContent = '';
+  $('saveRegionsRow').style.display = 'flex';
+  $('regionName').focus();
+};
+$('regionSaveCancel').onclick = () => { $('saveRegionsRow').style.display = 'none'; };
+$('regionSaveGo').onclick = async () => {
+  const name = $('regionName').value.trim();
+  if (!name) { $('regionName').focus(); return; }
+  const text = $('targets').value.trim();
+  defaults.regions = defaults.regions.filter((r) => r.name !== name).concat([{name, text}]);
+  try { await post('/api/defaults', defaults); } catch (e) { $('err').textContent = e.message; return; }
+  $('saveRegionsRow').style.display = 'none'; $('regionName').value = '';
+  refreshLists();
+};
+
+// ---- the Defaults window: edits a copy, nothing is kept until Save
+let draft = null;
+const el = (tag, props, ...kids) => { const e = Object.assign(document.createElement(tag), props || {}); kids.forEach((k) => e.append(k)); return e; };
+
+function renderDraft() {
+  const refs = $('dRefs'); refs.innerHTML = '';
+  if (!draft.references.length) refs.append(el('div', {className: 'empty', textContent: 'No genome saved yet.'}));
+  draft.references.forEach((r, i) => {
+    const name = el('input', {type: 'text', placeholder: 'Name, e.g. hg38', value: r.name || ''});
+    name.oninput = () => { r.name = name.value; if (draft.default_reference === r._was) draft.default_reference = name.value; r._was = name.value; };
+    r._was = r.name;
+    const path = el('input', {type: 'text', placeholder: 'FASTA file', value: r.path || ''});
+    path.oninput = () => { r.path = path.value; };
+    const use = el('label', {title: 'Filled in when the app opens'}, el('input', {type: 'radio', name: 'defref', checked: draft.default_reference === r.name && !!r.name}), ' Start with this one');
+    use.firstChild.onchange = () => { draft.default_reference = r.name; };
+    const choose = el('button', {className: 'mini pick', textContent: 'Choose…'});
+    choose.onclick = async () => { const p = await pick('reference', r.path || ''); if (p[0]) { r.path = p[0]; path.value = p[0]; if (!name.value.trim()) { name.value = p[0].split(/[\\/]/).pop().replace(/\.(fa|fasta|fna)(\.gz)?$/i, ''); name.oninput(); } } };
+    if (!dialogs) choose.style.display = 'none';
+    const rm = el('button', {className: 'mini x', textContent: 'Remove', title: 'Remove this genome from the list'});
+    rm.onclick = () => { draft.references.splice(i, 1); renderDraft(); };
+    refs.append(el('div', {className: 'item'}, name, path, choose, use, rm));
+  });
+  const regs = $('dRegions'); regs.innerHTML = '';
+  if (!draft.regions.length) regs.append(el('div', {className: 'empty', textContent: 'No region list saved yet.'}));
+  draft.regions.forEach((r, i) => {
+    const name = el('input', {type: 'text', placeholder: 'Name', value: r.name || ''});
+    name.oninput = () => { r.name = name.value; };
+    const text = el('textarea', {placeholder: 'One region per line', value: r.text || ''});
+    text.oninput = () => { r.text = text.value; };
+    const rm = el('button', {className: 'mini x', textContent: 'Remove'});
+    rm.onclick = () => { draft.regions.splice(i, 1); renderDraft(); };
+    regs.append(el('div', {className: 'item regions'}, name, text, rm));
+  });
+  $('dOptStatus').textContent = draft.options
+    ? 'Your own choices are set. They are filled in when the app opens.'
+    : 'The original choices are used.';
+}
+$('openDefaults').onclick = () => {
+  draft = JSON.parse(JSON.stringify(defaults));
+  $('dMsg').textContent = '';
+  renderDraft();
+  $('defaultsDlg').showModal();
+};
+$('dAddRef').onclick = () => { draft.references.push({name: '', path: ''}); renderDraft(); };
+$('dAddRegion').onclick = () => { draft.regions.push({name: '', text: ''}); renderDraft(); };
+$('dUseNow').onclick = () => { draft.options = options(); renderDraft(); $('dMsg').textContent = 'Copied from the main page. Press Save to keep it.'; };
+$('dOriginal').onclick = () => { draft.options = null; renderDraft(); $('dMsg').textContent = 'Press Save to go back to the original choices.'; };
+$('dCancel').onclick = () => $('defaultsDlg').close();
+$('dSave').onclick = async () => {
+  const clean = {
+    options: draft.options,
+    default_reference: draft.default_reference,
+    references: draft.references.map((r) => ({name: (r.name || '').trim(), path: (r.path || '').trim().replace(/^"|"$/g, '')})).filter((r) => r.path),
+    regions: draft.regions.map((r) => ({name: (r.name || '').trim(), text: (r.text || '').trim()})).filter((r) => r.text),
+  };
+  const noName = clean.references.find((r) => !r.name) || clean.regions.find((r) => !r.name);
+  if (noName) { $('dMsg').textContent = 'Give every genome and region list a name.'; return; }
+  if (!clean.references.some((r) => r.name === clean.default_reference)) clean.default_reference = '';
+  try { await post('/api/defaults', clean); } catch (e) { $('dMsg').textContent = e.message; return; }
+  defaults = clean;
+  refreshLists();
+  $('defaultsDlg').close();
+};
+
+let jobId = null, poll = null;
+$('run').onclick = async () => {
+  $('err').textContent = '';
+  $('result').style.display = 'none';
+  $('log').textContent = '';
+  let r;
+  try { r = await post('/api/run', form()); } catch (e) { $('err').textContent = e.message; return; }
+  jobId = r.id;
+  $('run').disabled = true;
+  $('stop').style.display = '';
+  $('runMsg').textContent = 'Running…';
+  $('log').style.display = 'block';
+  poll = setInterval(status, 400);
+};
+$('stop').onclick = () => post('/api/stop', {id: jobId}).catch(() => {});
+
+async function status() {
+  let s;
+  try { s = await (await fetch('/api/status?id=' + jobId)).json(); } catch (e) { return; }
+  $('log').textContent = s.log.join('\n');
+  $('log').scrollTop = $('log').scrollHeight;
+  if (!s.done) return;
+  clearInterval(poll);
+  $('run').disabled = false;
+  $('stop').style.display = 'none';
+  $('runMsg').textContent = '';
+  if (s.error) { $('err').textContent = s.error; return; }
+  $('outPath').textContent = s.output;
+  $('result').style.display = 'block';
+  showPreview(s.preview);
+}
+
+function showPreview(p) {
+  const fmt = (v) => v == null ? '' : Number(v).toFixed(1);
+  const first = p.rows.find((r) => r.cells);
+  const cells = first ? first.cells : [];
+  let h = '<tr><th class="l">Sample</th><th class="l">Region</th><th>Depth</th><th>Reads</th>';
+  cells.forEach((c) => p.names.forEach((n) => h += `<th>${esc(c.hap)} ${esc(c.filter)}<br>${esc(n)} %</th>`));
+  h += '</tr>';
+  p.rows.forEach((r) => {
+    if (r.error) { h += `<tr><td>${esc(r.sample)}</td><td class="l bad" colspan="99">${esc(r.error)}</td></tr>`; return; }
+    h += `<tr><td>${esc(r.sample)}</td><td class="l">${r.label ? esc(r.label) + ' ' : ''}${esc(r.region)}</td><td>${fmt(r.depth)}</td><td>${r.reads}</td>`;
+    r.cells.forEach((c) => c.pct.forEach((v) => h += `<td>${fmt(v)}</td>`));
+    h += '</tr>';
+  });
+  $('preview').innerHTML = h;
+}
+
+$('openFile').onclick = () => post('/api/open', {path: $('outPath').textContent}).catch((e) => $('err').textContent = e.message);
+$('openDir').onclick = () => post('/api/open', {path: $('outPath').textContent, folder: true}).catch((e) => $('err').textContent = e.message);
+
+// The app quits a few seconds after the page closes.
+const ping = () => fetch('/api/ping', {method: 'POST'}).catch(() => {});
+ping();
+setInterval(ping, 10000);
+addEventListener('pagehide', () => navigator.sendBeacon('/api/bye'));
+addEventListener('pageshow', ping);
+</script>
+</body>
+</html>
