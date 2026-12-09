@@ -3,10 +3,10 @@
 ModSummarizer summarizes DNA base modifications (5mC, 5hmC, 6mA, and others) in user-defined
 genomic regions of aligned, indexed CRAM or BAM files and writes the results to a single Excel
 workbook or to CSV files. It reads the `MM` and `ML` tags directly, runs as one self-contained
-program with a browser-based interface or as a command-line tool, and keeps all data on the local
-machine.
+program with a desktop window (Windows, macOS) or a browser-based interface (Linux), or as a
+command-line tool, and keeps all data on the local machine.
 
-Status: experimental. Version 0.6.1. License: GPL-3.0-or-later.
+Status: experimental. Version 0.7.0. License: GPL-3.0-or-later.
 
 ## Features
 
@@ -33,15 +33,21 @@ is required.
 | macOS, Apple Silicon | `ModSummarizer_vX.Y.Z_macos_arm64.app.zip` |
 | Linux, x64 (command line) | `ModSummarizer_vX.Y.Z_linux_x64` |
 
-The programs are not code-signed. Windows SmartScreen may show a warning at the first start
-(select "More info", then "Run anyway"). On macOS, unzip the `.app.zip`, move
-`ModSummarizer.app` to Applications, and open it with a right click and **Open** the first time
-(or run `xattr -dr com.apple.quarantine ModSummarizer.app` once). The command line is available
-as `ModSummarizer.app/Contents/MacOS/ModSummarizer run ...`.
+The programs are not code-signed or notarized, so each system warns at the first start.
+
+* **Windows**: SmartScreen may show a warning. Select "More info", then "Run anyway".
+* **macOS**: unzip the `.app.zip` and move `ModSummarizer.app` to Applications. Open it once; macOS
+  blocks it. Then open System Settings, Privacy & Security, scroll to the message about
+  "ModSummarizer", and select **Open Anyway** (shown as 強制打開 in Traditional Chinese). Confirm
+  the next dialog. Later starts need no further step. As an alternative, run
+  `xattr -dr com.apple.quarantine /Applications/ModSummarizer.app` once in Terminal.
+
+The command line is available as `ModSummarizer.app/Contents/MacOS/ModSummarizer run ...` on macOS
+and as the Linux file on Linux.
 
 ## Quick start
 
-1. Start the program. The interface opens in the default web browser.
+1. Start the program. A window opens (on Linux, the interface opens in the default web browser).
 2. Add one or more CRAM or BAM files. The index (`.crai`, `.bai`, or `.csi`) must be in the same
    folder.
 3. Select the reference FASTA used for the alignment (for example GRCh38 or T2T-CHM13).
@@ -49,7 +55,7 @@ as `ModSummarizer.app/Contents/MacOS/ModSummarizer run ...`.
 5. Select **RUN**. The result is saved to the folder shown in step 6, the Downloads folder by
    default.
 
-Closing the browser tab ends the program.
+Closing the window (on Linux, the browser tab) ends the program.
 
 ## Input
 
@@ -121,7 +127,9 @@ recomputed with SciPy and statsmodels.
 
 ## Command line
 
-`ModSummarizer run` produces the same output without a browser. The Linux file is a static build.
+`ModSummarizer run` produces the same output without a window. The Linux file is a static build.
+The Windows program is a window application and prints nothing to a console; use the Linux file
+(for example in WSL) for scripted runs on Windows.
 
 ```sh
 ModSummarizer run -i sample1.cram -i sample2.bam -r genome.fa \
@@ -142,16 +150,21 @@ only after **Save**. The files and regions of a run are not stored.
 
 ## Build and test
 
-Rust 1.100 (pinned in `rust-toolchain.toml`).
+Rust 1.100 (pinned in `rust-toolchain.toml`). The workspace has three crates: `crates/core` (the
+analysis), `crates/app` (the shared interface logic, the command line, and the browser mode), and
+`crates/gui` ([Tauri](https://tauri.app) window for Windows and macOS). Plain `cargo` commands use
+the first two; the window needs the system web view libraries (WebView2 on Windows, WebKit on
+macOS, WebKitGTK on Linux) and is built with `-p modsummarizer-gui`.
 
 ```sh
-cargo test --workspace --release
-cargo run --release -p modsummarizer
-scripts/build_windows.sh x64          # Windows executable from Linux or WSL; requires cargo-xwin
+cargo test --release
+cargo run --release -p modsummarizer          # command line and browser mode
+cargo build --release -p modsummarizer-gui    # Tauri window (on Windows or macOS)
+scripts/build_windows.sh x64                  # Windows window cross-built on Linux (cargo-xwin)
 ```
 
 Pushing a tag `vX.Y.Z` triggers GitHub Actions, which tests the code, builds the programs, and
-publishes a release.
+publishes a release. A manual run of the workflow builds the programs without a release.
 
 ## License and use
 

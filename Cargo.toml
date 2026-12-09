@@ -1,9 +1,12 @@
 [workspace]
 resolver = "2"
-members = ["crates/core", "crates/app"]
+members = ["crates/core", "crates/app", "crates/gui"]
+# The window needs system web libraries (WebKitGTK on Linux), so plain cargo commands skip it;
+# build it with `-p modsummarizer-gui`.
+default-members = ["crates/core", "crates/app"]
 
 [workspace.package]
-version = "0.6.1"
+version = "0.7.0"
 edition = "2021"
 rust-version = "1.100"
 license = "GPL-3.0-or-later"
