@@ -1,5 +1,17 @@
 # RESULTS
 
+## 2026-12-09 (v0.3.0): faster CRAM reading, same counts
+
+* Counts after the rewrite of the read path still match modkit 0.6.4: 150 of 150 files (fixed 0.75
+  and no filtering), 75 of 75 (estimated threshold), and fixed 0.66 and 0.9 on a 20 kb region.
+* Old and new versions gave identical summary and sites sheets for 3 CRAM samples and 1 BAM
+  (5 Mb, estimated threshold), and for 6 CRAM variants made with samtools (3.0, 3.1, archive,
+  no reference, bzip2 and lzma, 4 slices per container).
+* Time for 5 Mb of one ONT sample (summary only, best of 5): old 2.7 s; new 2.15 s on 1 thread and
+  1.27 s on 3 threads. `samtools view -c` took 0.35 s. Decompressing blocks was 1.65 s of the old
+  1.98 s of reading; the pileup took 0.14 s. BAM time did not change (1.33 s).
+* Caveat: the `mv` (move table) tag is the other large block and is still decompressed.
+
 ## 2026-12-09: counts and speed against modkit 0.6.4 (v0.1.0)
 
 * **Per-position counts, 25 ONT samples** (23 adaptive sampling, 2 WGS), hg38, one 208 bp region

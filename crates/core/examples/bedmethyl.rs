@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Jen-Hsiang Ou
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! Writes modkit-style bedMethyl rows for checking against `modkit pileup`.
 //!
 //! Usage: bedmethyl <reference.fa> <region chr:start-end (1-based)> <out_prefix> <threshold|none|auto>
@@ -77,7 +80,17 @@ fn main() {
         opts,
     };
     let t0 = std::time::Instant::now();
-    let res = run(&job, 4, &|m| eprintln!("{m}"), &AtomicBool::new(false)).unwrap();
+    let threads = std::env::var("MODSUM_THREADS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(4);
+    let res = run(
+        &job,
+        threads,
+        &|m| eprintln!("{m}"),
+        &AtomicBool::new(false),
+    )
+    .unwrap();
     eprintln!("total {:.2} s", t0.elapsed().as_secs_f64());
     for s in res {
         if let Some(e) = &s.error {

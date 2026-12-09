@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Jen-Hsiang Ou
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 // On Windows the app is a GUI program: no console window opens.
 #![cfg_attr(windows, windows_subsystem = "windows")]
 //! ModSummarizer: local server (127.0.0.1 only) with a one-page UI. Exits when the page is closed.
@@ -15,7 +18,7 @@ use modsum_core::modtags::{self, ModCode};
 use modsum_core::pileup::{BaseThreshold, FilterMode, ModSel, Motif, Options, ReadView};
 use modsum_core::region::{parse_targets, resolve_contig};
 use modsum_core::report::{
-    default_file_name, free_path, mod_names, pool, write, Layout, ReportInfo,
+    default_file_name, free_path, mod_names, pool, write, Layout, OutFormat, ReportInfo,
 };
 use modsum_core::run::{run, Job, SampleResult};
 use serde_json::{json, Value};
@@ -311,15 +314,18 @@ fn parse_form(v: &Value) -> Result<(Job, Layout, PathBuf, String), String> {
             PathBuf::from(d.trim_matches('"'))
         }
     };
-    let mut name = s(v, "out_name");
-    if !name.is_empty() && !name.to_ascii_lowercase().ends_with(".xlsx") {
-        name.push_str(".xlsx");
-    }
+    // The extension follows the chosen format, so a typed one is ignored.
+    let name = s(v, "out_name");
     if name.contains(['/', '\\', ':']) {
         return Err("The file name may not contain / \\ or :.".into());
     }
     let on = |k: &str| v.get(k).and_then(Value::as_bool).unwrap_or(true);
+    let format = match s(v, "format").trim() {
+        "" => OutFormat::Xlsx,
+        t => OutFormat::parse(t).ok_or("The output format is xlsx or csv.")?,
+    };
     let layout = Layout {
+        format,
         haps: [on("hap_combined"), on("hap1"), on("hap2")],
         depth: on("col_depth"),
         reads: on("col_reads"),
@@ -520,7 +526,7 @@ fn start_run(st: &Arc<State>, v: &Value) -> Resp {
     let st2 = Arc::clone(st);
     std::thread::spawn(move || {
         let t0 = Instant::now();
-        let threads = std::thread::available_parallelism().map_or(2, |n| n.get());
+        let threads = modsum_core::run::max_threads();
         let log = |m: String| js.lock().unwrap().log.push(m);
         log(format!(
             "{} file(s), {} region(s), {} thread(s)",
@@ -539,27 +545,27 @@ fn start_run(st: &Arc<State>, v: &Value) -> Resp {
             };
             // Choosing the name and writing happen together, so two runs never share a file.
             let _writing = WRITING.lock().unwrap_or_else(|e| e.into_inner());
-            let path = free_path(&out_dir, &name);
+            let path = free_path(&out_dir, &name, layout.format);
             let pv = preview(&results, &job, &layout);
             let info = ReportInfo {
                 job: &job,
                 layout,
                 app_version: VERSION,
             };
-            write(&path, &info, &results)?;
-            Ok((path, pv))
+            let files = write(&path, &info, &results)?;
+            Ok((files, pv))
         });
         {
             let mut j = js.lock().unwrap();
             match outcome {
-                Ok((path, pv)) => {
-                    j.log.push(format!(
-                        "Saved {} ({:.1} s)",
-                        path.display(),
-                        t0.elapsed().as_secs_f64()
-                    ));
-                    st2.outputs.lock().unwrap().push(path.clone());
-                    j.output = Some(path);
+                Ok((files, pv)) => {
+                    for f in &files {
+                        j.log.push(format!("Saved {}", f.display()));
+                        st2.outputs.lock().unwrap().push(f.clone());
+                    }
+                    j.log
+                        .push(format!("Done in {:.1} s", t0.elapsed().as_secs_f64()));
+                    j.output = files.first().cloned();
                     j.preview = pv;
                 }
                 Err(e) => j.error = Some(e),

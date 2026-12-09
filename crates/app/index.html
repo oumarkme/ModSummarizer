@@ -1,4 +1,5 @@
 <!DOCTYPE html>
+<!-- Copyright (C) 2026 Jen-Hsiang Ou. SPDX-License-Identifier: GPL-3.0-or-later -->
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -71,7 +72,7 @@
 </style>
 </head>
 <body>
-<header><h1>ModSummarizer</h1><span>base modifications in target regions &rarr; Excel</span><span style="margin-left:auto"></span><button id="openDefaults" title="Save your usual reference genome, regions, and choices">&#9881; Defaults</button><span id="ver"></span></header>
+<header><h1>ModSummarizer</h1><span>base modifications in target regions &rarr; Excel or CSV</span><span style="margin-left:auto"></span><button id="openDefaults" title="Save your usual reference genome, regions, and choices">&#9881; Defaults</button><span id="ver"></span></header>
 <main>
 
 <section>
@@ -156,7 +157,7 @@
 </section>
 
 <section>
-  <h2><span class="n">5</span>What to put in the Excel file</h2>
+  <h2><span class="n">5</span>What to put in the file</h2>
   <div class="cols2">
     <div>
       <h3>Reads</h3>
@@ -199,6 +200,10 @@
     <input type="text" id="out_dir" class="grow" placeholder="Output folder">
     <button id="pickOut" class="pick">Choose&hellip;</button>
   </div>
+  <div class="row" style="margin-top:6px"><span>File type</span>
+    <label title="One workbook with the sheets summary, sites, and notes"><input type="radio" name="format" value="xlsx" checked> Excel (one .xlsx file)</label>
+    <label title="Three text files: summary, sites, and notes; open them in any program or script"><input type="radio" name="format" value="csv"> CSV (one file per sheet)</label>
+  </div>
   <div class="row" style="margin-top:6px"><span>File name</span><input type="text" id="out_name" class="grow" placeholder="automatic"></div>
   <p class="hint">An existing file is never replaced: a number is added to the new name.</p>
 </section>
@@ -214,7 +219,7 @@
   <div id="result" style="display:none">
     <div class="row" style="margin-top:10px">
       <strong class="ok">Saved</strong><span id="outPath" class="grow" style="font-family:Consolas,monospace;font-size:12.5px"></span>
-      <button id="openFile">Open Excel file</button><button id="openDir">Open folder</button>
+      <button id="openFile">Open file</button><button id="openDir">Open folder</button>
     </div>
     <div class="tablewrap"><table id="preview"></table></div>
   </div>
@@ -280,6 +285,7 @@ function form() {
   BOOL.forEach((k) => f[k] = $(k).checked);
   f.mods = [...document.querySelectorAll('input[name=mods]:checked')].map((e) => e.value);
   f.context = document.querySelector('input[name=context]:checked').value;
+  f.format = document.querySelector('input[name=format]:checked').value;
   return f;
 }
 
@@ -287,7 +293,7 @@ function options() {
   const f = form(), o = {};
   OPTION_TEXT.forEach((k) => o[k] = f[k]);
   BOOL.forEach((k) => o[k] = f[k]);
-  o.mods = f.mods; o.context = f.context;
+  o.mods = f.mods; o.context = f.context; o.format = f.format;
   return o;
 }
 
@@ -298,6 +304,8 @@ function setOptions(o) {
   if (Array.isArray(o.mods)) document.querySelectorAll('input[name=mods]').forEach((e) => e.checked = o.mods.includes(e.value));
   const c = document.querySelector(`input[name=context][value="${o.context}"]`);
   if (c) c.checked = true;
+  const fm = document.querySelector(`input[name=format][value="${o.format}"]`);
+  if (fm) fm.checked = true;
 }
 
 let dialogs = false, ORIGINAL = null, defaults = {options: null, references: [], default_reference: '', regions: []};
@@ -368,7 +376,7 @@ function check() {
     if (r.targets && r.targets.error) $('targetsStatus').innerHTML = `<div class="bad">&#10007; ${esc(r.targets.error)}</div>`;
     else if (Array.isArray(r.targets)) $('targetsStatus').innerHTML = r.targets.map((t) =>
       `<span class="pill">${t.label ? esc(t.label) + ': ' : ''}${esc(t.region)} (${t.length.toLocaleString()} bp)</span>`).join('');
-    $('out_name').placeholder = r.default_name ? 'automatic: ' + r.default_name : 'automatic';
+    showName(r.default_name);
     $('modsSeen').innerHTML = r.mods_seen && r.mods_seen.length
       ? 'Found in the first reads: ' + r.mods_seen.map(esc).join(', ') : '';
     const anyRead = r.files.some((x) => x.reads_checked > 0);
@@ -378,6 +386,16 @@ function check() {
   }, 450);
 }
 ['files', 'reference', 'targets'].forEach((k) => $(k).addEventListener('input', check));
+
+// The automatic file name shown in the box follows the chosen file type.
+let autoName = '';
+function showName(n) {
+  if (n !== undefined) autoName = n || '';
+  const csv = form().format === 'csv';
+  const shown = csv ? autoName.replace(/\.xlsx$/, '') : autoName;
+  $('out_name').placeholder = shown ? 'automatic: ' + shown + (csv ? ' (.summary.csv, .sites.csv, .notes.csv)' : '') : 'automatic';
+}
+document.querySelectorAll('input[name=format]').forEach((e) => e.addEventListener('change', () => showName()));
 
 // ---- saved genomes and region lists on the main page
 function fillSelect(sel, first, items) {

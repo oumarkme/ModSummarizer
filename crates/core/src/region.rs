@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Jen-Hsiang Ou
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! Target regions typed by the user.
 //!
 //! Accepted per line: `chr6:31180692-31180800`, `6:31180692-31180800`,

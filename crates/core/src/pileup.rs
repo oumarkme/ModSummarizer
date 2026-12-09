@@ -1,9 +1,14 @@
+// Copyright (C) 2026 Jen-Hsiang Ou
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! Per-position tally of base-modification calls in one region, with the counts of a modkit
 //! bedMethyl row (valid, mod, canonical, other mod, delete, fail, diff, no call).
 //!
 //! Reads are added one at a time ([`Pileup::add_read`]); calls are kept compactly so that each
 //! filter mode, including thresholds estimated from the same reads, is applied at the end
 //! ([`Pileup::finish`]). Coordinates are 0-based half-open throughout.
+
+use std::sync::Arc;
 
 use crate::modtags::{self, ModCode};
 
@@ -370,10 +375,10 @@ pub struct Pileup<'o> {
     end: u64,
     /// Reference window [win, win + ref.len()).
     win: u64,
-    reference: Vec<u8>,
+    reference: Arc<Vec<u8>>,
     /// Site index per window position and read strand (2 * i + strand), u32::MAX = none.
-    site_at: Vec<u32>,
-    sites: Vec<Site>,
+    site_at: Arc<Vec<u32>>,
+    sites: Arc<Vec<Site>>,
     /// Codes per canonical base: selected first, then codes seen in reads.
     codes: Vec<(u8, Vec<ModCode>)>,
     calls: Vec<Call>,
@@ -404,9 +409,9 @@ impl<'o> Pileup<'o> {
             start,
             end,
             win,
-            site_at: vec![u32::MAX; 2 * reference.len()],
-            reference,
-            sites: Vec::new(),
+            site_at: Arc::new(vec![u32::MAX; 2 * reference.len()]),
+            reference: Arc::new(reference),
+            sites: Arc::new(Vec::new()),
             codes,
             calls: Vec::new(),
             other: Vec::new(),
@@ -485,16 +490,17 @@ impl<'o> Pileup<'o> {
                         b'-'
                     };
                     let id = *index.entry((report, out_strand)).or_insert_with(|| {
-                        self.sites.push(Site {
+                        let sites = Arc::get_mut(&mut self.sites).unwrap();
+                        sites.push(Site {
                             pos: report,
                             strand: out_strand,
                             base: b,
                             motifs: hits.clone(),
                         });
                         self.other.push([Other::default(); 3]);
-                        (self.sites.len() - 1) as u32
+                        (sites.len() - 1) as u32
                     });
-                    self.site_at[2 * i + strand as usize] = id;
+                    Arc::get_mut(&mut self.site_at).unwrap()[2 * i + strand as usize] = id;
                 }
             }
         }
@@ -509,6 +515,61 @@ impl<'o> Pileup<'o> {
                 list.len() as u8
             }
         }
+    }
+
+    /// An empty tally for the same target that shares the reference and the site list, for
+    /// another thread. Combine the parts with [`Pileup::merge`].
+    pub fn fork(&self) -> Pileup<'o> {
+        Pileup {
+            opts: self.opts,
+            start: self.start,
+            end: self.end,
+            win: self.win,
+            reference: Arc::clone(&self.reference),
+            site_at: Arc::clone(&self.site_at),
+            sites: Arc::clone(&self.sites),
+            codes: self.codes.clone(),
+            calls: Vec::new(),
+            other: vec![[Other::default(); 3]; self.sites.len()],
+            depth_diff: vec![0; self.depth_diff.len()],
+            cov: Coverage::default(),
+        }
+    }
+
+    /// Adds the reads tallied in `part` (made by [`Pileup::fork`]). Counts only add up, so the
+    /// result does not depend on how reads were split or in which order parts are merged.
+    pub fn merge(&mut self, part: Pileup<'o>) {
+        // Modification codes are numbered in the order a tally first saw them; renumber the
+        // part's classes to this tally's numbering.
+        let mut map: Vec<(u8, Vec<u8>)> = Vec::new();
+        for (base, list) in &part.codes {
+            let ids = list.iter().map(|c| self.code_slot(*base, c)).collect();
+            map.push((*base, ids));
+        }
+        for mut c in part.calls {
+            if c.class > 0 {
+                let base = self.sites[c.site as usize].base;
+                let ids = &map.iter().find(|(b, _)| *b == base).unwrap().1;
+                c.class = ids[c.class as usize - 1];
+            }
+            self.calls.push(c);
+        }
+        for (a, b) in self.other.iter_mut().zip(&part.other) {
+            for h in 0..3 {
+                a[h].delete += b[h].delete;
+                a[h].diff += b[h].diff;
+                a[h].nocall += b[h].nocall;
+            }
+        }
+        for (a, b) in self.depth_diff.iter_mut().zip(&part.depth_diff) {
+            *a += b;
+        }
+        let (a, b) = (&mut self.cov, &part.cov);
+        a.reads_total += b.reads_total;
+        a.reads_hap1 += b.reads_hap1;
+        a.reads_hap2 += b.reads_hap2;
+        a.reads_unphased += b.reads_unphased;
+        a.reads_bad_tags += b.reads_bad_tags;
     }
 
     /// Adds one read that overlaps the target.

@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Jen-Hsiang Ou
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! A whole job: several alignment files, several targets, one reference.
 
 use std::path::PathBuf;
@@ -37,6 +40,13 @@ pub struct SampleResult {
     pub seconds: f64,
 }
 
+/// Most threads the app ever uses: half of the machine's logical cores, at least one. Every
+/// caller is held to this inside [`run`].
+pub fn max_threads() -> usize {
+    let cores = std::thread::available_parallelism().map_or(2, |n| n.get());
+    (cores / 2).max(1)
+}
+
 /// Longest target accepted. This is a tool for target regions; a longer one needs gigabytes.
 pub const MAX_TARGET: u64 = 10_000_000;
 
@@ -47,7 +57,9 @@ struct Prepared {
     bases: Vec<u8>,
 }
 
-/// Runs the job on `threads` threads (one file each). `progress` receives one line per event;
+/// Runs the job on at most `threads` threads, and never more than [`max_threads`]. Files are
+/// shared among the threads; when there are fewer files than threads, the rest read containers of
+/// the same file. `progress` receives one line per event;
 /// `cancel` stops before the next file.
 pub fn run(
     job: &Job,
@@ -96,7 +108,10 @@ pub fn run(
     let next = AtomicUsize::new(0);
     let results: Mutex<Vec<Option<SampleResult>>> =
         Mutex::new((0..job.files.len()).map(|_| None).collect());
-    let threads = threads.clamp(1, job.files.len());
+    let threads_total = threads.clamp(1, max_threads());
+    let threads = threads_total.clamp(1, job.files.len());
+    // Threads left over when there are fewer files than threads read containers of one file.
+    let workers = (threads_total / threads).max(1);
     std::thread::scope(|s| {
         for _ in 0..threads {
             s.spawn(|| loop {
@@ -119,7 +134,15 @@ pub fn run(
                     error: None,
                     seconds: 0.0,
                 };
-                match one_file(job, &prepared, &ref_contigs, &repo, cancel, &mut res) {
+                match one_file(
+                    job,
+                    &prepared,
+                    &ref_contigs,
+                    &repo,
+                    workers,
+                    cancel,
+                    &mut res,
+                ) {
                     Ok(()) => progress(format!(
                         "Finished {name} in {:.1} s",
                         t0.elapsed().as_secs_f64()
@@ -151,6 +174,7 @@ fn one_file(
     prepared: &[Prepared],
     ref_contigs: &[(String, u64)],
     repo: &noodles::fasta::Repository,
+    workers: usize,
     cancel: &AtomicBool,
     res: &mut SampleResult,
 ) -> Result<(), String> {
@@ -171,10 +195,19 @@ fn one_file(
             ));
         }
         let mut pile = Pileup::new(&job.opts, t.start, t.end, p.win, p.bases.clone());
-        aln.for_each_read(repo, &contig, t.start, t.end, |r| {
-            pile.add_read(r);
-            !cancel.load(Ordering::Relaxed)
-        })?;
+        let parts = aln.read_parallel(
+            repo,
+            &contig,
+            t.start,
+            t.end,
+            workers,
+            cancel,
+            || pile.fork(),
+            |p, r| p.add_read(r),
+        )?;
+        for part in parts {
+            pile.merge(part);
+        }
         if cancel.load(Ordering::SeqCst) {
             return Err("Stopped.".into());
         }

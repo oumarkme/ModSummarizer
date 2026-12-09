@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Jen-Hsiang Ou
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! Parsing of the MM and ML base-modification tags (SAM optional fields specification,
 //! section 1.7) into per-read calls.
 //!

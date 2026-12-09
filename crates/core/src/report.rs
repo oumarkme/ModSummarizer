@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Jen-Hsiang Ou
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! The Excel report: sheet `summary` (one row per sample and region), sheet `sites` (one row
 //! per position, haplotype, filter setting, and modification), and sheet `notes`.
 
@@ -14,9 +17,36 @@ use crate::run::{Job, SampleResult};
 /// Excel's row limit; the sites sheet stops there and says so.
 const MAX_ROWS: u32 = 1_048_576;
 
+/// Output file type.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OutFormat {
+    /// One `.xlsx` workbook with the sheets summary, sites, and notes.
+    Xlsx,
+    /// One `.csv` file per sheet: `<name>.summary.csv`, `<name>.sites.csv`, `<name>.notes.csv`.
+    Csv,
+}
+
+impl OutFormat {
+    pub fn parse(t: &str) -> Option<OutFormat> {
+        match t.trim().to_ascii_lowercase().as_str() {
+            "xlsx" | "excel" => Some(OutFormat::Xlsx),
+            "csv" => Some(OutFormat::Csv),
+            _ => None,
+        }
+    }
+
+    pub fn ext(self) -> &'static str {
+        match self {
+            OutFormat::Xlsx => "xlsx",
+            OutFormat::Csv => "csv",
+        }
+    }
+}
+
 /// What goes into the workbook.
 #[derive(Clone, Debug)]
 pub struct Layout {
+    pub format: OutFormat,
     /// Haplotype tracks to report: combined, hap1, hap2 ([`HAPS`]).
     pub haps: [bool; 3],
     pub depth: bool,
@@ -39,6 +69,7 @@ pub struct Layout {
 impl Default for Layout {
     fn default() -> Layout {
         Layout {
+            format: OutFormat::Xlsx,
             haps: [true; 3],
             depth: true,
             reads: true,
@@ -112,18 +143,34 @@ pub fn default_file_name(targets: &[Target]) -> String {
     }
 }
 
-/// A path that does not exist yet: `name.xlsx`, else `name-2.xlsx`, `name-3.xlsx`, ...
-pub fn free_path(dir: &Path, name: &str) -> PathBuf {
-    let first = dir.join(name);
-    if !first.exists() {
-        return first;
-    }
-    let stem = name.strip_suffix(".xlsx").unwrap_or(name);
-    (2..)
-        .map(|i| dir.join(format!("{stem}-{i}.xlsx")))
-        .find(|p| !p.exists())
-        .unwrap()
+/// The output path for `name` in `dir` that does not exist yet, with the extension of `format`:
+/// `name.xlsx`, else `name-2.xlsx`, `name-3.xlsx`, ... For CSV the returned path is the base;
+/// the files are `<stem>.summary.csv`, `<stem>.sites.csv`, and `<stem>.notes.csv`, and a number
+/// is added when any of them exists.
+pub fn free_path(dir: &Path, name: &str, format: OutFormat) -> PathBuf {
+    let stem = name
+        .strip_suffix(".xlsx")
+        .or_else(|| name.strip_suffix(".csv"))
+        .unwrap_or(name);
+    let taken = |stem: &str| match format {
+        OutFormat::Xlsx => dir.join(format!("{stem}.xlsx")).exists(),
+        OutFormat::Csv => SHEETS
+            .iter()
+            .any(|n| dir.join(format!("{stem}.{n}.csv")).exists()),
+    };
+    let chosen = if !taken(stem) {
+        stem.to_string()
+    } else {
+        (2..)
+            .map(|i| format!("{stem}-{i}"))
+            .find(|c| !taken(c))
+            .unwrap()
+    };
+    dir.join(format!("{chosen}.{}", format.ext()))
 }
+
+/// Sheet names, in order; also the part of a CSV file name before `.csv`.
+const SHEETS: [&str; 3] = ["summary", "sites", "notes"];
 
 /// (`yyyy-mm-dd`, `hh:mm`) in UTC.
 fn now_utc() -> (String, String) {
@@ -320,49 +367,296 @@ fn num(v: Option<f64>, decimals: u8) -> V {
     v.map_or(V::Empty, |x| V::N(round_to(x, decimals)))
 }
 
-fn put(ws: &mut Worksheet, r: u32, c: u16, v: &V, f: &Format) -> Result<(), XlsxError> {
-    match v {
-        V::S(s) => ws.write_string_with_format(r, c, s, f)?,
-        V::N(x) => ws.write_number_with_format(r, c, *x, f)?,
-        V::Empty => ws.write_blank(r, c, f)?,
-    };
-    Ok(())
+/// Looks of an Excel sheet; a CSV file ignores them.
+struct Look {
+    /// Column widths (column, width), applied after the header's defaults.
+    widths: Vec<(u16, f64)>,
+    freeze_and_filter: bool,
 }
 
-fn header(ws: &mut Worksheet, cols: &[String], f: &Formats) -> Result<(), XlsxError> {
-    for (i, h) in cols.iter().enumerate() {
-        ws.write_string_with_format(0, i as u16, h, &f.head)?;
-        let w = (h.len() as f64 * 0.8).clamp(10.0, 32.0);
-        ws.set_column_width(i as u16, w)?;
+/// One sheet being written row by row. Excel and CSV get the same values.
+trait Sheet {
+    fn header(&mut self, cols: &[String]) -> Result<(), String>;
+    fn row(&mut self, vals: &[V]) -> Result<(), String>;
+    /// Rows written so far, header included.
+    fn rows(&self) -> u32;
+    /// Most rows the format holds.
+    fn max_rows(&self) -> u32;
+    fn done(self: Box<Self>, look: &Look) -> Result<(), String>;
+}
+
+trait Book {
+    /// `wrap`: wrap text in the body cells (Excel only).
+    fn sheet<'s>(&'s mut self, name: &str, wrap: bool) -> Result<Box<dyn Sheet + 's>, String>;
+    /// Writes the parts into place; returns the final files.
+    fn save(self: Box<Self>) -> Result<Vec<PathBuf>, String>;
+}
+
+fn xe(e: XlsxError) -> String {
+    e.to_string()
+}
+
+struct XBook {
+    wb: Workbook,
+    f: Formats,
+    path: PathBuf,
+}
+
+struct XSheet<'a> {
+    ws: &'a mut Worksheet,
+    f: &'a Formats,
+    r: u32,
+    cols: u16,
+    wrap: bool,
+}
+
+impl Book for XBook {
+    fn sheet<'s>(&'s mut self, name: &str, wrap: bool) -> Result<Box<dyn Sheet + 's>, String> {
+        let XBook { wb, f, .. } = self;
+        let ws = wb.add_worksheet();
+        ws.set_name(name).map_err(xe)?;
+        Ok(Box::new(XSheet {
+            ws,
+            f,
+            r: 0,
+            cols: 0,
+            wrap,
+        }))
     }
-    Ok(())
+
+    fn save(mut self: Box<Self>) -> Result<Vec<PathBuf>, String> {
+        let tmp = self.path.with_extension("xlsx.part");
+        self.wb.save(&tmp).map_err(xe)?;
+        std::fs::rename(&tmp, &self.path).map_err(|e| {
+            let _ = std::fs::remove_file(&tmp);
+            format!("Cannot save {}: {e}", self.path.display())
+        })?;
+        Ok(vec![self.path])
+    }
 }
 
-/// Writes the workbook to `path` (through a temporary file, so a failed write leaves no
-/// partial report).
-pub fn write(path: &Path, info: &ReportInfo, results: &[SampleResult]) -> Result<(), String> {
-    let tmp = path.with_extension("xlsx.part");
-    write_inner(&tmp, info, results).map_err(|e| format!("Cannot write the Excel file: {e}"))?;
-    std::fs::rename(&tmp, path).map_err(|e| {
-        let _ = std::fs::remove_file(&tmp);
-        format!("Cannot save {}: {e}", path.display())
-    })
+impl Sheet for XSheet<'_> {
+    fn header(&mut self, cols: &[String]) -> Result<(), String> {
+        for (i, h) in cols.iter().enumerate() {
+            self.ws
+                .write_string_with_format(0, i as u16, h, &self.f.head)
+                .map_err(xe)?;
+            let w = (h.len() as f64 * 0.8).clamp(10.0, 32.0);
+            self.ws.set_column_width(i as u16, w).map_err(xe)?;
+        }
+        self.cols = cols.len() as u16;
+        self.r = 1;
+        Ok(())
+    }
+
+    fn row(&mut self, vals: &[V]) -> Result<(), String> {
+        let f = if self.wrap {
+            &self.f.wrap
+        } else {
+            &self.f.body
+        };
+        for (c, v) in vals.iter().enumerate() {
+            let c = c as u16;
+            match v {
+                V::S(s) => self.ws.write_string_with_format(self.r, c, s, f),
+                V::N(x) => self.ws.write_number_with_format(self.r, c, *x, f),
+                V::Empty => self.ws.write_blank(self.r, c, f),
+            }
+            .map_err(xe)?;
+        }
+        self.r += 1;
+        Ok(())
+    }
+
+    fn rows(&self) -> u32 {
+        self.r
+    }
+
+    fn max_rows(&self) -> u32 {
+        MAX_ROWS
+    }
+
+    fn done(self: Box<Self>, look: &Look) -> Result<(), String> {
+        for &(c, w) in &look.widths {
+            self.ws.set_column_width(c, w).map_err(xe)?;
+        }
+        if look.freeze_and_filter {
+            self.ws.set_freeze_panes(1, 1).map_err(xe)?;
+            self.ws
+                .autofilter(0, 0, self.r.saturating_sub(1).max(1), self.cols - 1)
+                .map_err(xe)?;
+        }
+        Ok(())
+    }
 }
 
-fn write_inner(path: &Path, info: &ReportInfo, results: &[SampleResult]) -> Result<(), XlsxError> {
+struct CBook {
+    stem: PathBuf,
+    /// (temporary file, final file) of every sheet started.
+    parts: Vec<(PathBuf, PathBuf)>,
+}
+
+struct CSheet {
+    out: std::io::BufWriter<std::fs::File>,
+    r: u32,
+    line: String,
+}
+
+impl Book for CBook {
+    fn sheet<'s>(&'s mut self, name: &str, _wrap: bool) -> Result<Box<dyn Sheet + 's>, String> {
+        let base = self.stem.to_string_lossy().into_owned();
+        let fin = PathBuf::from(format!("{base}.{name}.csv"));
+        let tmp = PathBuf::from(format!("{base}.{name}.csv.part"));
+        let file = std::fs::File::create(&tmp)
+            .map_err(|e| format!("Cannot write {}: {e}", tmp.display()))?;
+        self.parts.push((tmp, fin));
+        Ok(Box::new(CSheet {
+            out: std::io::BufWriter::with_capacity(1 << 16, file),
+            r: 0,
+            line: String::new(),
+        }))
+    }
+
+    fn save(self: Box<Self>) -> Result<Vec<PathBuf>, String> {
+        let mut done = Vec::new();
+        for (tmp, fin) in &self.parts {
+            if let Err(e) = std::fs::rename(tmp, fin) {
+                for (t, _) in &self.parts {
+                    let _ = std::fs::remove_file(t);
+                }
+                for f in &done {
+                    let _ = std::fs::remove_file(f);
+                }
+                return Err(format!("Cannot save {}: {e}", fin.display()));
+            }
+            done.push(fin.clone());
+        }
+        Ok(done)
+    }
+}
+
+/// Appends one CSV field (RFC 4180: quote when it holds a comma, quote, or line break).
+fn csv_field(out: &mut String, t: &str) {
+    if t.contains([',', '"', '\n', '\r']) {
+        out.push('"');
+        out.push_str(&t.replace('"', "\"\""));
+        out.push('"');
+    } else {
+        out.push_str(t);
+    }
+}
+
+impl CSheet {
+    fn put_line(&mut self) -> Result<(), String> {
+        use std::io::Write;
+        self.line.push('\n');
+        self.out
+            .write_all(self.line.as_bytes())
+            .map_err(|e| format!("Cannot write the CSV file: {e}"))?;
+        self.line.clear();
+        self.r += 1;
+        Ok(())
+    }
+}
+
+impl Sheet for CSheet {
+    fn header(&mut self, cols: &[String]) -> Result<(), String> {
+        for (i, h) in cols.iter().enumerate() {
+            if i > 0 {
+                self.line.push(',');
+            }
+            csv_field(&mut self.line, h);
+        }
+        self.put_line()
+    }
+
+    fn row(&mut self, vals: &[V]) -> Result<(), String> {
+        for (i, v) in vals.iter().enumerate() {
+            if i > 0 {
+                self.line.push(',');
+            }
+            match v {
+                V::S(t) => csv_field(&mut self.line, t),
+                // Shortest text that reads back as the same number.
+                V::N(x) => self.line.push_str(&x.to_string()),
+                V::Empty => {}
+            }
+        }
+        self.put_line()
+    }
+
+    fn rows(&self) -> u32 {
+        self.r
+    }
+
+    fn max_rows(&self) -> u32 {
+        u32::MAX
+    }
+
+    fn done(mut self: Box<Self>, _: &Look) -> Result<(), String> {
+        use std::io::Write;
+        self.out
+            .flush()
+            .map_err(|e| format!("Cannot write the CSV file: {e}"))
+    }
+}
+
+/// Writes the report to `path` (through temporary files, so a failed write leaves no partial
+/// report). Returns the files written: one `.xlsx`, or three `.csv` files.
+pub fn write(
+    path: &Path,
+    info: &ReportInfo,
+    results: &[SampleResult],
+) -> Result<Vec<PathBuf>, String> {
+    let mut book: Box<dyn Book> = match info.layout.format {
+        OutFormat::Xlsx => Box::new(XBook {
+            wb: Workbook::new(),
+            f: formats(),
+            path: path.to_path_buf(),
+        }),
+        OutFormat::Csv => Box::new(CBook {
+            stem: path.with_extension(""),
+            parts: Vec::new(),
+        }),
+    };
+    if let Err(e) = build(book.as_mut(), info, results) {
+        if let Some(parts) = clean_parts(path, info.layout.format) {
+            parts.iter().for_each(|p| {
+                let _ = std::fs::remove_file(p);
+            });
+        }
+        return Err(e);
+    }
+    book.save()
+}
+
+/// Temporary files a failed write may have left.
+fn clean_parts(path: &Path, format: OutFormat) -> Option<Vec<PathBuf>> {
+    match format {
+        OutFormat::Xlsx => Some(vec![path.with_extension("xlsx.part")]),
+        OutFormat::Csv => {
+            let base = path.with_extension("").to_string_lossy().into_owned();
+            Some(
+                SHEETS
+                    .iter()
+                    .map(|n| PathBuf::from(format!("{base}.{n}.csv.part")))
+                    .collect(),
+            )
+        }
+    }
+}
+
+fn build(book: &mut dyn Book, info: &ReportInfo, results: &[SampleResult]) -> Result<(), String> {
     let job = info.job;
     let opts = &job.opts;
     let lay = &info.layout;
     let dec = lay.decimals;
-    let f = formats();
     let names = mod_names(opts);
     let word = site_word(opts);
     let haps: Vec<usize> = (0..3).filter(|&h| lay.haps[h]).collect();
-    let mut wb = Workbook::new();
 
     // ---- summary
-    let ws = wb.add_worksheet();
-    ws.set_name("summary")?;
+    let mut ws = book.sheet(SHEETS[0], false)?;
     let mut cols: Vec<String> = vec!["sample".into(), "label".into(), "region".into()];
     if lay.depth {
         cols.push("mean_depth".into());
@@ -408,21 +702,16 @@ fn write_inner(path: &Path, info: &ReportInfo, results: &[SampleResult]) -> Resu
         cols.push("file".into());
     }
     cols.push("note".into());
-    header(ws, &cols, &f)?;
-    let mut r = 1u32;
+    ws.header(&cols)?;
     for s in results {
         if let Some(e) = &s.error {
-            ws.write_string_with_format(r, 0, &s.name, &f.body)?;
+            let mut vals: Vec<V> = (0..cols.len()).map(|_| V::Empty).collect();
+            vals[0] = V::S(s.name.clone());
             if lay.file_path {
-                ws.write_string_with_format(
-                    r,
-                    (cols.len() - 2) as u16,
-                    s.path.display().to_string(),
-                    &f.body,
-                )?;
+                vals[cols.len() - 2] = V::S(s.path.display().to_string());
             }
-            ws.write_string_with_format(r, (cols.len() - 1) as u16, e, &f.body)?;
-            r += 1;
+            vals[cols.len() - 1] = V::S(e.clone());
+            ws.row(&vals)?;
             continue;
         }
         for t in &s.targets {
@@ -496,25 +785,22 @@ fn write_inner(path: &Path, info: &ReportInfo, results: &[SampleResult]) -> Resu
                 ));
             }
             vals.push(V::S(notes.join("; ")));
-            for (c, v) in vals.iter().enumerate() {
-                put(ws, r, c as u16, v, &f.body)?;
-            }
-            r += 1;
+            ws.row(&vals)?;
         }
     }
-    ws.set_column_width(0, 28)?;
+    let mut widths = vec![(0, 28.0), ((cols.len() - 1) as u16, 40.0)];
     if lay.file_path {
-        ws.set_column_width((cols.len() - 2) as u16, 60)?;
+        widths.push(((cols.len() - 2) as u16, 60.0));
     }
-    ws.set_column_width((cols.len() - 1) as u16, 40)?;
-    ws.set_freeze_panes(1, 1)?;
-    ws.autofilter(0, 0, r.saturating_sub(1).max(1), (cols.len() - 1) as u16)?;
+    ws.done(&Look {
+        widths,
+        freeze_and_filter: true,
+    })?;
 
     // ---- sites
     let mut truncated = false;
     if lay.sites_sheet {
-        let ws = wb.add_worksheet();
-        ws.set_name("sites")?;
+        let mut ws = book.sheet(SHEETS[1], false)?;
         let cols: Vec<String> = [
             "sample",
             "label",
@@ -540,14 +826,13 @@ fn write_inner(path: &Path, info: &ReportInfo, results: &[SampleResult]) -> Resu
         ]
         .map(String::from)
         .to_vec();
-        header(ws, &cols, &f)?;
-        let mut r = 1u32;
+        ws.header(&cols)?;
         'out: for s in results {
             for t in &s.targets {
                 for m in &t.modes {
                     for &h in &haps {
                         for row in &m.rows[h] {
-                            if r >= MAX_ROWS {
+                            if ws.rows() >= ws.max_rows() {
                                 truncated = true;
                                 break 'out;
                             }
@@ -574,30 +859,24 @@ fn write_inner(path: &Path, info: &ReportInfo, results: &[SampleResult]) -> Resu
                                 V::N(row.n_diff as f64),
                                 V::N(row.n_nocall as f64),
                             ];
-                            for (c, v) in vals.iter().enumerate() {
-                                put(ws, r, c as u16, v, &f.body)?;
-                            }
-                            r += 1;
+                            ws.row(&vals)?;
                         }
                     }
                 }
             }
         }
-        ws.set_column_width(0, 28)?;
-        ws.set_freeze_panes(1, 1)?;
-        ws.autofilter(0, 0, r.saturating_sub(1).max(1), (cols.len() - 1) as u16)?;
+        ws.done(&Look {
+            widths: vec![(0, 28.0)],
+            freeze_and_filter: true,
+        })?;
     }
 
     // ---- notes
     if !lay.notes_sheet {
-        wb.save(path)?;
         return Ok(());
     }
-    let ws = wb.add_worksheet();
-    ws.set_name("notes")?;
-    header(ws, &["Item".to_string(), "Description".to_string()], &f)?;
-    ws.set_column_width(0, 40)?;
-    ws.set_column_width(1, 110)?;
+    let mut ws = book.sheet(SHEETS[2], true)?;
+    ws.header(&["Item".to_string(), "Description".to_string()])?;
     let (date, time) = now_utc();
     let mut items: Vec<(String, String)> =
         vec![
@@ -751,12 +1030,13 @@ fn write_inner(path: &Path, info: &ReportInfo, results: &[SampleResult]) -> Resu
                 .into(),
         ));
     }
-    for (i, (a, b)) in items.iter().enumerate() {
-        ws.write_string_with_format(i as u32 + 1, 0, a, &f.wrap)?;
-        ws.write_string_with_format(i as u32 + 1, 1, b, &f.wrap)?;
+    for (a, b) in &items {
+        ws.row(&[V::S(a.clone()), V::S(b.clone())])?;
     }
-    wb.save(path)?;
-    Ok(())
+    ws.done(&Look {
+        widths: vec![(0, 40.0), (1, 110.0)],
+        freeze_and_filter: false,
+    })
 }
 
 fn yes_no(b: bool) -> String {

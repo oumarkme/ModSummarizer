@@ -7,5 +7,6 @@ license.workspace = true
 description = "Region pileup of base-modification calls (MM/ML tags) from CRAM or BAM, written to Excel"
 
 [dependencies]
+flate2 = "1"
 noodles = { version = "0.121", features = ["bam", "cram", "sam", "fasta", "bgzf", "core", "csi"] }
 rust_xlsxwriter = { version = "0.105", default-features = false }

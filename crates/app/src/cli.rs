@@ -1,3 +1,9 @@
+// Copyright (C) 2026 Jen-Hsiang Ou
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+// Copyright (C) 2026 Jen-Hsiang Ou
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! Command-line mode: `ModSummarizer run ...` makes the same Excel file as the page, with no
 //! browser and no local server. The flags fill the same form the page sends, so both modes
 //! share one parser and one set of rules.
@@ -26,8 +32,11 @@ Required:
 
 Output:
   -o, --out-dir DIR        folder for the Excel file (default: current folder)
-      --name FILE.xlsx     file name (default: meth-<label>-<chrom>_<start>_<end>.xlsx)
-  -t, --threads N          threads, one file each (default: all cores)
+      -f, --format csv|xlsx  csv (default): three files, <name>.summary.csv, .sites.csv, .notes.csv;
+                           xlsx: one Excel workbook with the same three sheets
+      --name NAME      file name without or with the extension
+                           (default: meth-<label>-<chrom>_<start>_<end>)
+  -t, --threads N          threads (default and maximum: half of the machine's cores)
   -q, --quiet              print only the output path
 
 What to count:
@@ -65,6 +74,8 @@ const VALUE_FLAGS: &[(&str, &str)] = &[
     ("--out-dir", "out_dir"),
     ("-o", "out_dir"),
     ("--name", "out_name"),
+    ("--format", "format"),
+    ("-f", "format"),
     ("--motif", "motifs"),
     ("--threshold", "thresholds"),
     ("--estimate", "percentile"),
@@ -95,7 +106,7 @@ fn base_form() -> Map<String, Value> {
         "hap_combined": true, "hap1": true, "hap2": true, "sheet_sites": true,
         "sheet_notes": true, "col_pct": true, "col_n_sites": true, "col_mean_cov": true,
         "col_depth": true, "col_reads": true, "col_filtered": true, "col_file": true,
-        "decimals": "2", "min_cov": "1", "out_dir": ".",
+        "decimals": "2", "min_cov": "1", "out_dir": ".", "format": "csv",
     }) else {
         unreachable!()
     };
@@ -225,11 +236,9 @@ fn go(args: &[String]) -> Result<(), String> {
             out_dir.display()
         ));
     }
-    let threads = if threads == 0 {
-        std::thread::available_parallelism().map_or(2, |n| n.get())
-    } else {
-        threads
-    };
+    // Half of the cores at most, however many are asked for.
+    let cap = modsum_core::run::max_threads();
+    let threads = if threads == 0 { cap } else { threads.min(cap) };
     let t0 = Instant::now();
     let log = |m: String| {
         if !quiet {
@@ -242,16 +251,18 @@ fn go(args: &[String]) -> Result<(), String> {
     } else {
         name
     };
-    let path = free_path(&out_dir, &name);
+    let path = free_path(&out_dir, &name, layout.format);
     let info = ReportInfo {
         job: &job,
         layout,
         app_version: VERSION,
     };
-    write(&path, &info, &results)?;
+    let files = write(&path, &info, &results)?;
     if !quiet {
         eprintln!("Done in {:.1} s", t0.elapsed().as_secs_f64());
     }
-    println!("{}", path.display());
+    for f in files {
+        println!("{}", f.display());
+    }
     Ok(())
 }

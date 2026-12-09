@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Jen-Hsiang Ou
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! Reading the reference FASTA and indexed CRAM or BAM files.
 
 use std::fs::File;
@@ -10,9 +13,12 @@ use noodles::sam::alignment::record::cigar::op::Kind;
 use noodles::sam::alignment::record::data::field::Tag;
 use noodles::sam::alignment::record_buf::data::field::value::Array;
 use noodles::sam::alignment::record_buf::data::field::Value;
-use noodles::sam::alignment::RecordBuf;
+use noodles::sam::alignment::{Record as _, RecordBuf};
 use noodles::{bam, cram, csi, fasta, sam};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::Mutex;
 
+use crate::cramfast;
 use crate::pileup::ReadView;
 
 /// Indexed reference FASTA (plain, or bgzip with `.gzi`).
@@ -178,6 +184,136 @@ impl Alignment {
 
     /// Calls `f` for every record overlapping `[start, end)` of `contig` until it returns
     /// false.
+    /// Calls `feed` on every read that overlaps the region. CRAM containers are shared among
+    /// `workers` threads, each with its own state from `make`; the states are returned for the
+    /// caller to merge. Reads reach `feed` in no fixed order. A BAM, or one worker, reads on the
+    /// calling thread. Stops early (without an error) when `cancel` is set.
+    #[allow(clippy::too_many_arguments)]
+    pub fn read_parallel<W: Send>(
+        &self,
+        repo: &fasta::Repository,
+        contig: &str,
+        start: u64,
+        end: u64,
+        workers: usize,
+        cancel: &AtomicBool,
+        make: impl Fn() -> W + Sync,
+        feed: impl Fn(&mut W, &ReadView) + Sync,
+    ) -> Result<Vec<W>, String> {
+        if self.format == Format::Bam {
+            let mut w = make();
+            self.for_each_read(repo, contig, start, end, |r| {
+                feed(&mut w, r);
+                !cancel.load(Ordering::Relaxed)
+            })?;
+            return Ok(vec![w]);
+        }
+        let ctx = |e: std::io::Error| format!("Error reading {}: {e}", self.path.display());
+        let rid = self
+            .header
+            .reference_sequences()
+            .get_index_of(contig.as_bytes())
+            .ok_or_else(|| format!("{contig} is not in the header of {}.", self.path.display()))?;
+        let index = cram::crai::fs::read(&self.index).map_err(ctx)?;
+        // One container can hold several slices and so appear several times in the index.
+        let offsets: std::collections::BTreeSet<u64> = index
+            .iter()
+            .filter(|r| {
+                r.reference_sequence_id() == Some(rid)
+                    && r.alignment_start().is_some_and(|s| {
+                        let (s, span) = (usize::from(s) as u64, r.alignment_span() as u64);
+                        span > 0 && s <= end && s + span > start + 1
+                    })
+            })
+            .map(|r| r.offset())
+            .collect();
+        let offsets: Vec<u64> = offsets.into_iter().collect();
+        let n = workers.clamp(1, offsets.len().max(1));
+        let next = AtomicUsize::new(0);
+        let failed: Mutex<Option<String>> = Mutex::new(None);
+        let states: Mutex<Vec<W>> = Mutex::new(Vec::new());
+        std::thread::scope(|sc| {
+            for _ in 0..n {
+                sc.spawn(|| {
+                    let mut w = make();
+                    let r = self.cram_worker(
+                        repo, rid, start, end, &offsets, &next, cancel, &mut w, &feed,
+                    );
+                    if let Err(e) = r {
+                        failed.lock().unwrap().get_or_insert(e);
+                        cancel_all(&next, offsets.len());
+                    }
+                    states.lock().unwrap().push(w);
+                });
+            }
+        });
+        if let Some(e) = failed.into_inner().unwrap() {
+            return Err(e);
+        }
+        Ok(states.into_inner().unwrap())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn cram_worker<W>(
+        &self,
+        repo: &fasta::Repository,
+        rid: usize,
+        start: u64,
+        end: u64,
+        offsets: &[u64],
+        next: &AtomicUsize,
+        cancel: &AtomicBool,
+        state: &mut W,
+        feed: &impl Fn(&mut W, &ReadView),
+    ) -> Result<(), String> {
+        let ctx = |e: std::io::Error| format!("Error reading {}: {e}", self.path.display());
+        let mut file = File::open(&self.path).map_err(ctx)?;
+        let mut scratch = Scratch::default();
+        let mut container = cram::io::reader::Container::default();
+        loop {
+            let i = next.fetch_add(1, Ordering::SeqCst);
+            if i >= offsets.len() || cancel.load(Ordering::Relaxed) {
+                return Ok(());
+            }
+            let raw = cramfast::read_raw_container(&mut file, offsets[i]).map_err(ctx)?;
+            let patched = cramfast::without_quality_scores(&raw);
+            let bytes: &[u8] = patched.as_deref().unwrap_or(&raw);
+            cram::io::Reader::new(bytes)
+                .read_container(&mut container)
+                .map_err(ctx)?;
+            let ch = container.compression_header().map_err(ctx)?;
+            for slice in container.slices() {
+                let slice = slice.map_err(ctx)?;
+                let (core, ext) = slice.decode_blocks().map_err(ctx)?;
+                let records = slice
+                    .records(repo.clone(), &self.header, &ch, &core, &ext)
+                    .map_err(ctx)?;
+                for rec in &records {
+                    if rec
+                        .reference_sequence_id(&self.header)
+                        .transpose()
+                        .map_err(ctx)?
+                        != Some(rid)
+                    {
+                        continue;
+                    }
+                    let (Some(s), Some(e)) = (rec.alignment_start(), rec.alignment_end()) else {
+                        continue;
+                    };
+                    let (s, e) = (
+                        usize::from(s.map_err(ctx)?) as u64,
+                        usize::from(e.map_err(ctx)?) as u64,
+                    );
+                    if s > end || e <= start {
+                        continue;
+                    }
+                    let view = scratch.view_lazy(&rec).map_err(ctx)?;
+                    feed(state, &view);
+                }
+            }
+        }
+    }
+
     pub fn for_each_read(
         &self,
         repo: &fasta::Repository,
@@ -236,25 +372,111 @@ impl Alignment {
 struct Scratch {
     cigar: Vec<(u8, u32)>,
     ml: Vec<u8>,
+    seq: Vec<u8>,
+    mm_buf: Option<Vec<u8>>,
+}
+
+/// Makes the other workers stop taking containers after an error.
+fn cancel_all(next: &AtomicUsize, n: usize) {
+    next.store(n, Ordering::SeqCst);
+}
+
+fn kind_letter(k: Kind) -> u8 {
+    match k {
+        Kind::Match => b'M',
+        Kind::Insertion => b'I',
+        Kind::Deletion => b'D',
+        Kind::Skip => b'N',
+        Kind::SoftClip => b'S',
+        Kind::HardClip => b'H',
+        Kind::Pad => b'P',
+        Kind::SequenceMatch => b'=',
+        Kind::SequenceMismatch => b'X',
+    }
 }
 
 impl Scratch {
+    /// Fills the buffers from a lazily decoded record (CRAM) without building a `RecordBuf`:
+    /// read names and quality scores are never touched.
+    fn view_lazy<'a>(
+        &'a mut self,
+        rec: &impl noodles::sam::alignment::Record,
+    ) -> std::io::Result<ReadView<'a>> {
+        use noodles::sam::alignment::record::data::field::Value as V;
+        let flags = rec.flags()?.bits();
+        let ref_start = match rec.alignment_start() {
+            Some(p) => usize::from(p?) as u64 - 1,
+            None => 0,
+        };
+        self.cigar.clear();
+        for op in rec.cigar().iter() {
+            let op = op?;
+            self.cigar.push((kind_letter(op.kind()), op.len() as u32));
+        }
+        self.seq.clear();
+        self.seq.extend(rec.sequence().iter());
+        let data = rec.data();
+        let (mut mm, mut ml, mut mn, mut hp) = (None, None, None, None);
+        // Older basecallers wrote Mm/Ml before the tags were standardized; MM and ML win.
+        let (mut mm_old, mut ml_old) = (None, None);
+        for field in data.iter() {
+            let (tag, value) = field?;
+            let t: [u8; 2] = *tag.as_ref();
+            match (&t, value) {
+                (b"MM", V::String(v)) => mm = Some(v.to_vec()),
+                (b"Mm", V::String(v)) => mm_old = Some(v.to_vec()),
+                (b"ML" | b"Ml", V::Array(a)) => {
+                    let mut buf = Vec::new();
+                    match a {
+                        noodles::sam::alignment::record::data::field::value::Array::UInt8(v) => {
+                            for x in v.iter() {
+                                buf.push(x?);
+                            }
+                        }
+                        noodles::sam::alignment::record::data::field::value::Array::Int8(v) => {
+                            for x in v.iter() {
+                                buf.push(x? as u8);
+                            }
+                        }
+                        _ => continue,
+                    }
+                    if &t == b"ML" {
+                        ml = Some(buf);
+                    } else {
+                        ml_old = Some(buf);
+                    }
+                }
+                (b"MN", v) => mn = v.as_int().and_then(|v| usize::try_from(v).ok()),
+                (b"HP", v) => hp = v.as_int(),
+                _ => {}
+            }
+        }
+        self.mm_buf = mm.or(mm_old);
+        self.ml.clear();
+        let has_ml = ml.is_some() || ml_old.is_some();
+        if let Some(v) = ml.or(ml_old) {
+            self.ml = v;
+        }
+        Ok(ReadView {
+            flags,
+            ref_start,
+            cigar: &self.cigar,
+            seq: &self.seq,
+            mm: self.mm_buf.as_deref(),
+            ml: has_ml.then_some(self.ml.as_slice()),
+            mn,
+            hp,
+        })
+    }
+
     fn view<'a>(&'a mut self, rec: &'a RecordBuf) -> ReadView<'a> {
         self.cigar.clear();
-        self.cigar.extend(rec.cigar().as_ref().iter().map(|op| {
-            let k = match op.kind() {
-                Kind::Match => b'M',
-                Kind::Insertion => b'I',
-                Kind::Deletion => b'D',
-                Kind::Skip => b'N',
-                Kind::SoftClip => b'S',
-                Kind::HardClip => b'H',
-                Kind::Pad => b'P',
-                Kind::SequenceMatch => b'=',
-                Kind::SequenceMismatch => b'X',
-            };
-            (k, op.len() as u32)
-        }));
+        self.cigar.extend(
+            rec.cigar()
+                .as_ref()
+                .iter()
+                .map(|op| (kind_letter(op.kind()), op.len() as u32)),
+        );
         let data = rec.data();
         // Older basecallers wrote Mm/Ml before the tags were standardized.
         let get = |a: &[u8; 2], b: &[u8; 2]| {
