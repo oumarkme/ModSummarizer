@@ -38,6 +38,39 @@ jobs:
       - run: cargo build --release --target ${{ matrix.target }} -p modsummarizer
         env:
           RUSTFLAGS: "${{ runner.os == 'Windows' && '-C target-feature=+crt-static' || '' }}"
+      # macOS: also wrap the program in an app bundle so that it starts with a double click. The
+      # bundle is ad-hoc signed (no Apple developer account), so the first start needs a right
+      # click and Open, or `xattr -dr com.apple.quarantine ModSummarizer.app`.
+      - if: matrix.name == 'macos_arm64'
+        run: |
+          app=ModSummarizer.app
+          mkdir -p "$app/Contents/MacOS"
+          cp target/${{ matrix.target }}/release/ModSummarizer "$app/Contents/MacOS/ModSummarizer"
+          cat > "$app/Contents/Info.plist" <<PLIST
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>CFBundleName</key><string>ModSummarizer</string>
+            <key>CFBundleDisplayName</key><string>ModSummarizer</string>
+            <key>CFBundleIdentifier</key><string>org.modsummarizer.app</string>
+            <key>CFBundleExecutable</key><string>ModSummarizer</string>
+            <key>CFBundlePackageType</key><string>APPL</string>
+            <key>CFBundleVersion</key><string>$(cat VERSION)</string>
+            <key>CFBundleShortVersionString</key><string>$(cat VERSION)</string>
+            <key>LSMinimumSystemVersion</key><string>11.0</string>
+            <key>NSHighResolutionCapable</key><true/>
+          </dict>
+          </plist>
+          PLIST
+          chmod +x "$app/Contents/MacOS/ModSummarizer"
+          codesign --force --deep --sign - "$app"
+          ditto -c -k --keepParent "$app" ModSummarizer.app.zip
+      - if: matrix.name == 'macos_arm64'
+        uses: actions/upload-artifact@v4
+        with:
+          name: macos_app
+          path: ModSummarizer.app.zip
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.name }}
@@ -56,8 +89,7 @@ jobs:
           mkdir out
           cp artifacts/windows_x64/ModSummarizer.exe "out/ModSummarizer_${GITHUB_REF_NAME}_windows_x64.exe"
           cp artifacts/windows_arm64/ModSummarizer.exe "out/ModSummarizer_${GITHUB_REF_NAME}_windows_arm64.exe"
-          cp artifacts/macos_arm64/ModSummarizer "out/ModSummarizer_${GITHUB_REF_NAME}_macos_arm64"
-          chmod +x "out/ModSummarizer_${GITHUB_REF_NAME}_macos_arm64"
+          cp artifacts/macos_app/ModSummarizer.app.zip "out/ModSummarizer_${GITHUB_REF_NAME}_macos_arm64.app.zip"
           cp artifacts/linux_x64/ModSummarizer "out/ModSummarizer_${GITHUB_REF_NAME}_linux_x64"
           chmod +x "out/ModSummarizer_${GITHUB_REF_NAME}_linux_x64"
           (cd out && sha256sum * > SHA256SUMS.txt)

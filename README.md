@@ -6,7 +6,7 @@ workbook or to CSV files. It reads the `MM` and `ML` tags directly, runs as one 
 program with a browser-based interface or as a command-line tool, and keeps all data on the local
 machine.
 
-Status: experimental. Version 0.6.0. License: GPL-3.0-or-later.
+Status: experimental. Version 0.6.1. License: GPL-3.0-or-later.
 
 ## Features
 
@@ -30,12 +30,14 @@ is required.
 |---|---|
 | Windows, x64 | `ModSummarizer_vX.Y.Z_windows_x64.exe` |
 | Windows, ARM64 | `ModSummarizer_vX.Y.Z_windows_arm64.exe` |
-| macOS, Apple Silicon | `ModSummarizer_vX.Y.Z_macos_arm64` |
+| macOS, Apple Silicon | `ModSummarizer_vX.Y.Z_macos_arm64.app.zip` |
 | Linux, x64 (command line) | `ModSummarizer_vX.Y.Z_linux_x64` |
 
 The programs are not code-signed. Windows SmartScreen may show a warning at the first start
-(select "More info", then "Run anyway"). On macOS, run `chmod +x <file>` and
-`xattr -d com.apple.quarantine <file>` once.
+(select "More info", then "Run anyway"). On macOS, unzip the `.app.zip`, move
+`ModSummarizer.app` to Applications, and open it with a right click and **Open** the first time
+(or run `xattr -dr com.apple.quarantine ModSummarizer.app` once). The command line is available
+as `ModSummarizer.app/Contents/MacOS/ModSummarizer run ...`.
 
 ## Quick start
 
