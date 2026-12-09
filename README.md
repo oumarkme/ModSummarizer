@@ -1,7 +1,7 @@
 # ModSummarizer
 
 Base modifications (5mC, 5hmC, 6mA, and others) in target regions of Oxford Nanopore CRAM or BAM
-files, written to one Excel file. Version 0.3.0, experimental, GPL-3.0-or-later license.
+files, written to one Excel file. Version 0.4.0, experimental, GPL-3.0-or-later license.
 
 ModSummarizer is a single small program with a page that opens in your web browser. It reads the
 `MM`/`ML` tags itself, so you do not need modkit, samtools, Linux, or a container. Files stay on
@@ -28,14 +28,18 @@ then "Run anyway"). On macOS run `chmod +x <file>` and `xattr -d com.apple.quara
    folder.
 3. Choose the reference FASTA that the reads were aligned to (hg38, T2T-CHM13, or any other).
 4. Type the target regions, one per line, for example `OCT4 chr6:31,180,592-31,180,800`.
-5. Press **RUN**. The Excel file is saved to the folder shown on the page.
+5. Press **RUN**. The file is saved to the folder shown on the page (your Downloads folder at
+   first).
 
 Close the browser tab to quit.
 
 ## Input
 
 * **Reads**: aligned, indexed CRAM or BAM with `MM` and `ML` tags. Haplotype columns need `HP`
-  tags (from a phasing tool).
+  tags (from a phasing tool). Besides typing or choosing files, **Load a list...** adds the paths
+  of a text file (`.txt`, `.csv`, `.tsv`): one path per line, blank lines and `#` lines skipped. In
+  a table, the field that ends in `.cram` or `.bam` is the path (avoid commas inside paths there).
+  The command line has `--input-list`.
 * **Reference**: FASTA, ideally with `.fai` next to it. Gzipped FASTA needs bgzip and `.gzi`.
 * **Regions**: `chr6:31180692-31180800`, `6:31180692-31180800`, or with thousands separators.
   Positions are 1-based and inclusive, as in IGV and samtools. `modkit --region` reads the same
@@ -48,8 +52,9 @@ Close the browser tab to quit.
   combined modifications; read-edge filter; secondary and supplementary alignments; soft masking.
 * **Filtering** (each choice adds its own columns): fixed thresholds, per-modification thresholds,
   a percentile estimated per sample and region, or no filtering.
-* **Excel contents**: haplotype tracks, summary columns, decimals, a minimum number of calls per
-  site, and the `sites` and `notes` sheets.
+* **File contents**: haplotype tracks, summary columns, decimals, a minimum number of calls per
+  site, the sheets listed under Output, the window size of `bins`, and the case samples of
+  `compare`.
 
 ## Command line (Linux, and any system)
 
@@ -84,8 +89,18 @@ Changes are kept only after you press Save. Files and regions of a run are not r
 | `summary` | One row per file and region: depth, read counts, and pooled values per haplotype and filter |
 | `sites` | One row per position, haplotype, filter, and modification, with the counts of a bedMethyl row |
 | `notes` | Settings, column definitions, and the equivalent `modkit pileup` command |
+| `matrix` | Percent modified for every position (rows) and sample (columns), with mean and SD; a white to blue heat map in Excel |
+| `charts` | Excel only: one line chart per region from `matrix` |
+| `allele` | Haplotype 1 against 2 per sample, region, and filter: pooled counts, difference, Fisher's exact test |
+| `compare` | Only with `--case` or the page's case box: each case sample against all other samples (z-score, Fisher's exact test) |
+| `bins` | Only with `--bins N`: windows of N bases with pooled percent and Wilson 95% interval |
 
-Choose **Excel** (one `.xlsx` file) or **CSV** (three files: `<name>.summary.csv`,
+The summary also gets a Wilson 95% interval next to each percent and, per region, the length, GC
+percent, CpG count, and observed/expected CpG from the reference. Each extra can be switched off.
+These add to the counts and never change them. P values treat calls as independent, so use them to
+rank differences, not as proof; the notes sheet says so too.
+
+Files are saved to your Downloads folder unless you choose another one. Choose **Excel** (one `.xlsx` file) or **CSV** (three files: `<name>.summary.csv`,
 `<name>.sites.csv`, `<name>.notes.csv`; no row limit). The page starts with Excel and the command
 line (`-f`) with CSV. Both hold the same values. An existing file is never replaced; a number is
 added to the new name.

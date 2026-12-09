@@ -97,12 +97,12 @@ fn default_out_dir() -> PathBuf {
         .or_else(|_| std::env::var("HOME"))
         .map(PathBuf::from)
         .unwrap_or_else(|_| PathBuf::from("."));
-    let docs = home.join("Documents");
-    if docs.is_dir() {
-        docs
-    } else {
-        home
-    }
+    // The user's Downloads folder, else Documents, else the home folder.
+    ["Downloads", "Documents"]
+        .iter()
+        .map(|d| home.join(d))
+        .find(|d| d.is_dir())
+        .unwrap_or(home)
 }
 
 fn json_resp(code: u16, v: Value) -> Resp {
@@ -347,7 +347,37 @@ fn parse_form(v: &Value) -> Result<(Job, Layout, PathBuf, String), String> {
             .ok()
             .filter(|m| *m >= 1)
             .unwrap_or(1),
+        ci: on("col_ci"),
+        region_stats: on("col_region"),
+        matrix: on("sheet_matrix"),
+        charts: on("sheet_charts"),
+        allele: on("sheet_allele"),
+        bins: s(v, "bins").trim().parse().unwrap_or(0),
+        case: s(v, "case")
+            .split([',', '\n', ';'])
+            .map(|t| t.trim().to_string())
+            .filter(|t| !t.is_empty())
+            .collect(),
     };
+    if layout.bins > 0 && layout.bins < 10 {
+        return Err("Bin size must be 0 (off) or at least 10 bases.".into());
+    }
+    if !layout.case.is_empty() {
+        let stems: Vec<String> = files
+            .iter()
+            .filter_map(|f| f.file_stem().map(|s| s.to_string_lossy().into_owned()))
+            .collect();
+        let hits = stems
+            .iter()
+            .filter(|n| modsum_core::report::is_case(n, &layout.case))
+            .count();
+        if hits == 0 {
+            return Err(format!(
+                "No file name contains the case text ({}).",
+                layout.case.join(", ")
+            ));
+        }
+    }
     if !layout.haps.iter().any(|&h| h) {
         return Err("Choose at least one haplotype track (combined, hap1, or hap2).".into());
     }
@@ -517,12 +547,22 @@ fn start_run(st: &Arc<State>, v: &Value) -> Resp {
             &format!("The output folder does not exist: {}", out_dir.display()),
         );
     }
+    // One run at a time: a second one would double the cores in use (and hide the first from Stop).
+    if st
+        .busy
+        .compare_exchange(0, 1, Ordering::SeqCst, Ordering::SeqCst)
+        .is_err()
+    {
+        return err(
+            409,
+            "A run is already in progress. Wait for it to finish or press Stop.",
+        );
+    }
     let id = st.counter.fetch_add(1, Ordering::SeqCst);
     let js = Arc::new(Mutex::new(JobState::default()));
     let cancel = Arc::new(AtomicBool::new(false));
     st.jobs.lock().unwrap().insert(id, Arc::clone(&js));
     st.cancel.lock().unwrap().insert(id, Arc::clone(&cancel));
-    st.busy.fetch_add(1, Ordering::SeqCst);
     let st2 = Arc::clone(st);
     std::thread::spawn(move || {
         let t0 = Instant::now();

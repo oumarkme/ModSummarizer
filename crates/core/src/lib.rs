@@ -11,3 +11,4 @@ pub mod pileup;
 pub mod region;
 pub mod report;
 pub mod run;
+pub mod stats;

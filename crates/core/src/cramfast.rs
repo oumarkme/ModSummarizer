@@ -80,11 +80,28 @@ fn crc32(b: &[u8]) -> u32 {
 
 /// Reads the whole container that starts at `offset`: its header and its data.
 pub fn read_raw_container(file: &mut File, offset: u64) -> io::Result<Vec<u8>> {
-    file.seek(SeekFrom::Start(offset))?;
-    let mut head = [0u8; 64];
-    let got = read_up_to(file, &mut head)?;
     let bad = || io::Error::new(io::ErrorKind::InvalidData, "invalid CRAM container header");
-    let header_len = container_header_len(&head[..got]).ok_or_else(bad)?;
+    // The header grows with the number of slices (one landmark each): read more until it fits.
+    let mut want = 256usize;
+    let (head, header_len) = loop {
+        file.seek(SeekFrom::Start(offset))?;
+        let mut head = vec![0u8; want];
+        let got = read_up_to(file, &mut head)?;
+        head.truncate(got);
+        match container_header_len(&head) {
+            Some(n) => break (head, n),
+            None if got == want && want < (1 << 20) => want *= 8,
+            None => return Err(bad()),
+        }
+    };
+    // The header CRC is checked before its length field is trusted for an allocation.
+    let stored = u32::from_le_bytes(head[header_len - 4..header_len].try_into().unwrap());
+    if crc32(&head[..header_len - 4]) != stored {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "CRAM container header checksum mismatch",
+        ));
+    }
     let len = i32::from_le_bytes(head[..4].try_into().unwrap());
     let len = usize::try_from(len).map_err(|_| bad())?;
     file.seek(SeekFrom::Start(offset))?;
@@ -305,7 +322,13 @@ pub fn without_quality_scores(raw: &[u8]) -> Option<Vec<u8>> {
         while at < w[1] {
             let b = parse_block(data.get(at..w[1])?)?;
             at += b.bytes.len();
-            if b.ctype == 4 && b.id == qs && b.method != 0 && b.raw_size > 0 {
+            // A block this large is left alone: it is not worth the memory, and it is suspect.
+            if b.ctype == 4
+                && b.id == qs
+                && b.method != 0
+                && b.raw_size > 0
+                && b.raw_size < (1 << 28)
+            {
                 let mut blk = vec![0u8, b.ctype];
                 put_itf8(&mut blk, b.id);
                 put_itf8(&mut blk, b.raw_size);

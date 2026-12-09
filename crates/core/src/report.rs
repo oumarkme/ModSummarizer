@@ -4,6 +4,10 @@
 //! The Excel report: sheet `summary` (one row per sample and region), sheet `sites` (one row
 //! per position, haplotype, filter setting, and modification), and sheet `notes`.
 
+mod extras;
+
+pub use extras::is_case;
+
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -64,6 +68,20 @@ pub struct Layout {
     pub decimals: u8,
     /// Positions with fewer valid calls are left out of the summary (not of the sites sheet).
     pub min_cov: u32,
+    /// Wilson 95% interval next to each percent in the summary.
+    pub ci: bool,
+    /// Length, GC, and CpG statistics of each region in the summary.
+    pub region_stats: bool,
+    /// `matrix` sheet: percent per position and sample.
+    pub matrix: bool,
+    /// Charts of the matrix (Excel only).
+    pub charts: bool,
+    /// `allele` sheet: haplotype 1 against 2.
+    pub allele: bool,
+    /// `bins` sheet with windows of this many bases; 0 leaves it out.
+    pub bins: u32,
+    /// Texts that mark case samples for the `compare` sheet; empty leaves it out.
+    pub case: Vec<String>,
 }
 
 impl Default for Layout {
@@ -83,6 +101,13 @@ impl Default for Layout {
             notes_sheet: true,
             decimals: 2,
             min_cov: 1,
+            ci: true,
+            region_stats: true,
+            matrix: true,
+            charts: true,
+            allele: true,
+            bins: 0,
+            case: Vec::new(),
         }
     }
 }
@@ -204,6 +229,8 @@ pub struct Pooled {
     pub n_mod: Vec<u64>,
     pub pct: Vec<Option<f64>>,
     pub filtered_pct: Option<f64>,
+    /// Valid calls per modification (its own positions), in `names` order.
+    pub n_valid: Vec<u64>,
 }
 
 /// Pools rows of positions with at least `min_cov` valid calls. Each percentage is taken over
@@ -228,12 +255,14 @@ pub fn pool(rows: &[Row], names: &[String], min_cov: u32, failed_only: u64) -> P
         + if min_cov <= 1 { failed_only } else { 0 };
     let mut n_mod = Vec::new();
     let mut pct = Vec::new();
+    let mut n_valid = Vec::new();
     for name in names {
         let own = rows.iter().filter(|r| &r.name == name);
         let (m, v) = own.fold((0u64, 0u64), |(m, v), r| {
             (m + r.n_mod as u64, v + r.valid as u64)
         });
         n_mod.push(m);
+        n_valid.push(v);
         pct.push((v > 0).then(|| 100.0 * m as f64 / v as f64));
     }
     Pooled {
@@ -242,6 +271,7 @@ pub fn pool(rows: &[Row], names: &[String], min_cov: u32, failed_only: u64) -> P
         mean_cov: (!sites.is_empty()).then(|| valid as f64 / sites.len() as f64),
         n_mod,
         pct,
+        n_valid,
         filtered_pct: (valid + fail > 0).then(|| 100.0 * fail as f64 / (valid + fail) as f64),
     }
 }
@@ -368,10 +398,22 @@ fn num(v: Option<f64>, decimals: u8) -> V {
 }
 
 /// Looks of an Excel sheet; a CSV file ignores them.
+#[derive(Default)]
 struct Look {
     /// Column widths (column, width), applied after the header's defaults.
     widths: Vec<(u16, f64)>,
     freeze_and_filter: bool,
+    /// Heat map over (first row, last row, first column, last column), 0 to 100.
+    heat: Option<(u32, u32, u16, u16)>,
+}
+
+/// A chart of the `matrix` sheet: one series per sample column, over `first_row..=last_row`.
+struct ChartSpec {
+    title: String,
+    first_row: u32,
+    last_row: u32,
+    /// (sample name, column of the matrix sheet)
+    series: Vec<(String, u16)>,
 }
 
 /// One sheet being written row by row. Excel and CSV get the same values.
@@ -390,6 +432,10 @@ trait Book {
     fn sheet<'s>(&'s mut self, name: &str, wrap: bool) -> Result<Box<dyn Sheet + 's>, String>;
     /// Writes the parts into place; returns the final files.
     fn save(self: Box<Self>) -> Result<Vec<PathBuf>, String>;
+    /// Charts of the matrix sheet; only Excel has them.
+    fn charts(&mut self, _: &[ChartSpec]) -> Result<(), String> {
+        Ok(())
+    }
 }
 
 fn xe(e: XlsxError) -> String {
@@ -422,6 +468,53 @@ impl Book for XBook {
             cols: 0,
             wrap,
         }))
+    }
+
+    fn charts(&mut self, specs: &[ChartSpec]) -> Result<(), String> {
+        use rust_xlsxwriter::{Chart, ChartLine, ChartType};
+        if specs.is_empty() {
+            return Ok(());
+        }
+        // Okabe-Ito colors, then grays, repeated.
+        const COLORS: [u32; 10] = [
+            0x0072B2, 0xD55E00, 0x009E73, 0xE69F00, 0xCC79A7, 0x56B4E9, 0xF0E442, 0x000000,
+            0x7F7F7F, 0xBFBFBF,
+        ];
+        let ws = self.wb.add_worksheet();
+        ws.set_name("charts").map_err(xe)?;
+        for (i, c) in specs.iter().enumerate() {
+            let mut chart = Chart::new(ChartType::ScatterStraightWithMarkers);
+            for (k, (name, col)) in c.series.iter().enumerate() {
+                let color = rust_xlsxwriter::Color::RGB(COLORS[k % COLORS.len()]);
+                chart
+                    .add_series()
+                    .set_categories(("matrix", c.first_row, 2, c.last_row, 2))
+                    .set_values(("matrix", c.first_row, *col, c.last_row, *col))
+                    .set_name(name.as_str())
+                    .set_format(ChartLine::new().set_color(color).set_width(1.25))
+                    .set_marker(
+                        rust_xlsxwriter::ChartMarker::new()
+                            .set_type(rust_xlsxwriter::ChartMarkerType::Circle)
+                            .set_size(4)
+                            .set_format(rust_xlsxwriter::ChartFormat::new().set_solid_fill(
+                                rust_xlsxwriter::ChartSolidFill::new().set_color(color),
+                            )),
+                    );
+            }
+            chart.title().set_name(&c.title);
+            chart.x_axis().set_name("position (1-based)");
+            chart
+                .y_axis()
+                .set_name("% modified")
+                .set_min(0)
+                .set_max(100);
+            chart
+                .legend()
+                .set_position(rust_xlsxwriter::ChartLegendPosition::Bottom);
+            chart.set_width(900).set_height(420);
+            ws.insert_chart(i as u32 * 20, 0, &chart).map_err(xe)?;
+        }
+        Ok(())
     }
 
     fn save(mut self: Box<Self>) -> Result<Vec<PathBuf>, String> {
@@ -479,6 +572,17 @@ impl Sheet for XSheet<'_> {
     fn done(self: Box<Self>, look: &Look) -> Result<(), String> {
         for &(c, w) in &look.widths {
             self.ws.set_column_width(c, w).map_err(xe)?;
+        }
+        if let Some((r1, r2, c1, c2)) = look.heat {
+            use rust_xlsxwriter::{ConditionalFormat2ColorScale, ConditionalFormatType};
+            let scale = ConditionalFormat2ColorScale::new()
+                .set_minimum_color(Color::White)
+                .set_maximum_color(Color::RGB(0x0072B2))
+                .set_minimum(ConditionalFormatType::Number, 0)
+                .set_maximum(ConditionalFormatType::Number, 100);
+            self.ws
+                .add_conditional_format(r1, c1, r2, c2, &scale)
+                .map_err(xe)?;
         }
         if look.freeze_and_filter {
             self.ws.set_freeze_panes(1, 1).map_err(xe)?;
@@ -658,6 +762,9 @@ fn build(book: &mut dyn Book, info: &ReportInfo, results: &[SampleResult]) -> Re
     // ---- summary
     let mut ws = book.sheet(SHEETS[0], false)?;
     let mut cols: Vec<String> = vec!["sample".into(), "label".into(), "region".into()];
+    if lay.region_stats {
+        cols.extend(["region_length", "gc_pct", "cpg_n", "cpg_oe"].map(String::from));
+    }
     if lay.depth {
         cols.push("mean_depth".into());
     }
@@ -692,6 +799,12 @@ fn build(book: &mut dyn Book, info: &ReportInfo, results: &[SampleResult]) -> Re
                 for n in &names {
                     cols.push(format!("{key}_{n}_pct"));
                 }
+                if lay.ci {
+                    for n in &names {
+                        cols.push(format!("{key}_{n}_pct_ci_low"));
+                        cols.push(format!("{key}_{n}_pct_ci_high"));
+                    }
+                }
             }
             if lay.filtered_pct && filtered(mi) {
                 cols.push(format!("{key}_filtered_pct"));
@@ -721,6 +834,13 @@ fn build(book: &mut dyn Book, info: &ReportInfo, results: &[SampleResult]) -> Re
                 V::S(t.target.label.clone()),
                 V::S(t.target.display()),
             ];
+            if lay.region_stats {
+                let c = &t.composition;
+                vals.push(V::N(c.length as f64));
+                vals.push(num(c.gc_pct, dec));
+                vals.push(V::N(c.cpg as f64));
+                vals.push(num(c.cpg_oe, dec));
+            }
             if lay.depth {
                 vals.push(num(Some(cov.mean_depth), dec));
             }
@@ -761,6 +881,13 @@ fn build(book: &mut dyn Book, info: &ReportInfo, results: &[SampleResult]) -> Re
                         for x in &p.pct {
                             vals.push(num(*x, dec));
                         }
+                        if lay.ci {
+                            for (k, _) in names.iter().enumerate() {
+                                let ci = crate::stats::wilson_95(p.n_mod[k], p.n_valid[k]);
+                                vals.push(num(ci.map(|c| c.0), dec));
+                                vals.push(num(ci.map(|c| c.1), dec));
+                            }
+                        }
                     }
                     if lay.filtered_pct && filtered(mi) {
                         vals.push(if empty {
@@ -795,6 +922,7 @@ fn build(book: &mut dyn Book, info: &ReportInfo, results: &[SampleResult]) -> Re
     ws.done(&Look {
         widths,
         freeze_and_filter: true,
+        heat: None,
     })?;
 
     // ---- sites
@@ -868,8 +996,15 @@ fn build(book: &mut dyn Book, info: &ReportInfo, results: &[SampleResult]) -> Re
         ws.done(&Look {
             widths: vec![(0, 28.0)],
             freeze_and_filter: true,
+            heat: None,
         })?;
     }
+
+    // ---- extra sheets
+    extras::matrix(book, info, results)?;
+    extras::allele(book, info, results)?;
+    extras::compare(book, info, results)?;
+    extras::bins(book, info, results)?;
 
     // ---- notes
     if !lay.notes_sheet {
@@ -1022,6 +1157,7 @@ fn build(book: &mut dyn Book, info: &ReportInfo, results: &[SampleResult]) -> Re
         ),
     ];
     items.extend(defs.into_iter().map(|(a, b)| (a.to_string(), b)));
+    items.extend(extras::notes(info));
     if truncated {
         items.push((
             "Warning".into(),
@@ -1036,6 +1172,7 @@ fn build(book: &mut dyn Book, info: &ReportInfo, results: &[SampleResult]) -> Re
     ws.done(&Look {
         widths: vec![(0, 40.0), (1, 110.0)],
         freeze_and_filter: false,
+        heat: None,
     })
 }
 

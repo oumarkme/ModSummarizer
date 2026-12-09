@@ -1,5 +1,19 @@
 # RESULTS
 
+## 2026-12-09 (v0.4.0): extra sheets checked against independent calculations
+
+Region OCT4 (208 bp) and a 20 kb region, 6 ONT samples, one of them the case; values recomputed
+from the `sites` sheet with scipy 1.17 and statsmodels.
+
+* `allele`: 48 of 48 rows had the same counts, and Fisher p agreed with `scipy.stats.fisher_exact`.
+* `compare`: 8 of 8 rows agreed for z-score and Fisher p (largest relative difference in p 1.7e-9).
+* `matrix`: 2,166 of 2,166 cells equal the percent in `sites`. `bins`: sums over bins equal the
+  `sites` totals (for example 340 sites, 5,566 valid calls, 4,901 modified calls).
+* Wilson 95% interval of 194 of 288 calls: 61.75 to 72.52, the same as `statsmodels`. GC 66.83%,
+  19 CpG, observed/expected 0.82 for OCT4, the same as from `samtools faidx`.
+* Parity with modkit 0.4.0 build: 2 CRAMs, 38 of 38 rows identical in every track. A CRAM with about 24 slices per container (`samtools view -O cram,seqs_per_slice=5,slices_per_container=30`) gives the same sites as the BAM (before, containers with 10 or more slices failed to read: fixed after an independent code review).
+* Fisher's test no longer allocates a factorial table; checked on the same tables against scipy and on counts of 1e8.
+
 ## 2026-12-09 (v0.3.0): faster CRAM reading, same counts
 
 * Counts after the rewrite of the read path still match modkit 0.6.4: 150 of 150 files (fixed 0.75

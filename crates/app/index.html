@@ -81,7 +81,9 @@
     <textarea id="files" class="grow" rows="3" placeholder="One path per line, for example&#10;D:\data\sample1.cram"></textarea>
     <div style="display:flex;flex-direction:column;gap:6px">
       <button id="addFiles" class="pick">Add files&hellip;</button>
+      <button id="listFiles" title="Add the paths in a text file: one path per line (.txt, .csv, .tsv, .list)">Load a list&hellip;</button>
       <button id="clearFiles">Clear</button>
+      <input type="file" id="listInput" accept=".txt,.csv,.tsv,.list,text/plain" style="display:none">
     </div>
   </div>
   <p class="hint">The index (.crai, .bai, or .csi) must be in the same folder. Several files give one row each.</p>
@@ -172,7 +174,14 @@
         <label><input type="checkbox" checked disabled> summary</label>
         <label><input type="checkbox" id="sheet_sites" checked> sites (one row per position)</label>
         <label><input type="checkbox" id="sheet_notes" checked> notes (settings, definitions)</label>
+        <label title="Percent modified for every position (rows) and sample (columns), with a heat map in Excel"><input type="checkbox" id="sheet_matrix" checked> matrix (% per position and sample)</label>
+        <label title="A line chart per region on its own sheet (Excel only)"><input type="checkbox" id="sheet_charts" checked> charts (Excel only)</label>
+        <label title="Haplotype 1 against haplotype 2 with a Fisher test; needs phased reads"><input type="checkbox" id="sheet_allele" checked> allele (haplotype 1 vs 2)</label>
       </div>
+      <div class="opts" style="margin-top:8px">
+        <label title="Windows of this many bases along each region; 0 leaves the sheet out">bins: window size <input type="number" id="bins" value="0" min="0" step="10" style="width:90px"> bases (0 = off)</label>
+      </div>
+      <div class="row" style="margin-top:8px"><span title="Part of the file name; these samples are compared with all the others (z-score and Fisher test)">Compare case samples:</span><input type="text" id="case" class="grow" placeholder="part of a file name, for example the case ID; leave empty for no comparison"></div>
     </div>
     <div>
       <h3>Summary columns</h3>
@@ -185,6 +194,8 @@
         <label><input type="checkbox" id="col_reads" checked> Read counts</label>
         <label><input type="checkbox" id="col_filtered" checked> % calls filtered</label>
         <label><input type="checkbox" id="col_file" checked> File path</label>
+        <label title="95% Wilson interval next to each percent"><input type="checkbox" id="col_ci" checked> 95% interval of each %</label>
+        <label title="Length, GC percent, and CpG statistics of each region, from the reference"><input type="checkbox" id="col_region" checked> Region length, GC, CpG</label>
       </div>
       <div class="opts" style="margin-top:8px">
         <label>Decimals <input type="number" id="decimals" value="2" min="0" max="6"></label>
@@ -270,14 +281,15 @@ const post = (url, body) => fetch(url, {
 }).then(async (r) => { const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error(j.error || r.statusText); return j; });
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'}[c]));
 
-const TEXT = ['files', 'reference', 'targets', 'mods_other', 'motifs', 'thresholds', 'percentile',
+const TEXT = ['bins', 'case', 'files', 'reference', 'targets', 'mods_other', 'motifs', 'thresholds', 'percentile',
   'max_threshold', 'mod_thresholds', 'edge5', 'edge3', 'out_dir', 'out_name', 'decimals', 'min_cov'];
 const BOOL = ['combine_strands', 'combine_mods', 'use_threshold', 'use_nofilter', 'use_estimate',
   'non_primary', 'mask', 'hap_combined', 'hap1', 'hap2', 'sheet_sites', 'sheet_notes', 'col_pct',
-  'col_counts', 'col_n_sites', 'col_mean_cov', 'col_depth', 'col_reads', 'col_filtered', 'col_file'];
+  'col_counts', 'col_n_sites', 'col_mean_cov', 'col_depth', 'col_reads', 'col_filtered', 'col_file',
+  'col_ci', 'col_region', 'sheet_matrix', 'sheet_charts', 'sheet_allele'];
 // What "My usual choices" keeps: steps 4 to 6 without the file name.
 const OPTION_TEXT = ['mods_other', 'motifs', 'thresholds', 'percentile', 'max_threshold',
-  'mod_thresholds', 'edge5', 'edge3', 'out_dir', 'decimals', 'min_cov'];
+  'mod_thresholds', 'edge5', 'edge3', 'out_dir', 'decimals', 'min_cov', 'bins'];
 
 function form() {
   const f = {};
@@ -345,6 +357,42 @@ $('addFiles').onclick = async () => {
   check();
 };
 $('clearFiles').onclick = () => { $('files').value = ''; check(); };
+
+// A text file with one path per line. Empty lines and lines that start with # are skipped. A tab
+// separated line gives its field that ends in .cram or .bam. A line with commas is one path when
+// it ends in .cram or .bam and its first field looks like a path; otherwise it is a table row and
+// gives the field that ends in .cram or .bam. Table lines without one (headers) are skipped.
+function pathsFromText(text) {
+  const out = [];
+  const q = (t) => t.trim().replace(/^"|"$/g, '');
+  const aln = (f) => /\.(cram|bam)$/i.test(f);
+  for (let line of text.replace(/^\uFEFF/, '').split(/\r?\n/)) {
+    line = line.trim();
+    if (!line || line.startsWith('#')) continue;
+    if (line.includes('\t')) {
+      const hit = line.split('\t').map(q).find(aln);
+      if (hit) out.push(hit);
+    } else if (line.includes(',')) {
+      const first = line.split(',')[0];
+      if (aln(q(line)) && /[\/\\:]/.test(first)) out.push(q(line));
+      else { const hit = line.split(',').map(q).find(aln); if (hit) out.push(hit); }
+    } else {
+      out.push(q(line));
+    }
+  }
+  return out;
+}
+$('listFiles').onclick = () => { $('listInput').value = ''; $('listInput').click(); };
+$('listInput').onchange = async () => {
+  const f = $('listInput').files[0];
+  if (!f) return;
+  const found = pathsFromText(await f.text());
+  if (!found.length) { $('err').textContent = 'No paths found in that file.'; return; }
+  $('err').textContent = '';
+  const have = $('files').value.replace(/\s+$/, '');
+  $('files').value = (have ? have + '\n' : '') + found.join('\n');
+  check();
+};
 $('pickRef').onclick = async () => { const p = await pick('reference', $('reference').value); if (p[0]) { $('reference').value = p[0]; check(); } };
 $('pickOut').onclick = async () => { const p = await pick('folder', $('out_dir').value); if (p[0]) $('out_dir').value = p[0]; };
 

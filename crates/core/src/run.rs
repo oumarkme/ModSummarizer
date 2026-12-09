@@ -26,6 +26,8 @@ pub struct TargetResult {
     pub contig: String,
     pub cov: Coverage,
     pub modes: Vec<ModeResult>,
+    /// Sequence composition of the region in the reference.
+    pub composition: crate::stats::Composition,
 }
 
 /// Result of one alignment file.
@@ -212,11 +214,15 @@ fn one_file(
             return Err("Stopped.".into());
         }
         let (cov, modes) = pile.finish();
+        let from = (t.start - p.win) as usize;
+        let composition =
+            crate::stats::composition(&p.bases[from..from + (t.end - t.start) as usize]);
         res.targets.push(TargetResult {
             target: t.clone(),
             contig,
             cov,
             modes,
+            composition,
         });
     }
     Ok(())

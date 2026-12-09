@@ -25,6 +25,8 @@ Usage:
 
 Required:
   -i, --input FILE         CRAM or BAM with its index next to it (repeat for several files)
+      --input-list FILE    text file with one path per line (blank lines and # lines skipped;
+                           in a csv or tsv table, the field ending in .cram or .bam)
   -r, --reference FASTA    reference genome the reads were aligned to
   -R, --region TEXT        region, for example chr6:31,180,592-31,180,800 or 'OCT4 chr6:1-100'
                            (repeat for several), or use --regions-file
@@ -62,6 +64,15 @@ Excel contents:
       --counts             add call counts to the summary
       --decimals N         decimals of percentages (default 2)
       --min-cov N          minimum calls per site for the summary (default 1)
+      --no-ci              leave out the 95% interval columns
+      --no-region-stats    leave out region length, GC, and CpG columns
+Extra sheets (on unless noted; the charts are Excel only):
+      --no-matrix          leave out the matrix sheet (% per position and sample)
+      --no-charts          leave out the charts sheet
+      --no-allele          leave out the allele sheet (haplotype 1 against 2)
+      --bins N             add a sheet of N-base windows along each region (default off)
+      --case TEXT          compare samples whose file name contains TEXT (comma-separated)
+                           with all the others: sheet compare with z-score and Fisher test
       --form FILE.json     start from a saved form (same fields as the page); flags override it
 
   -h, --help               this text
@@ -83,6 +94,8 @@ const VALUE_FLAGS: &[(&str, &str)] = &[
     ("--mod-threshold", "mod_thresholds"),
     ("--decimals", "decimals"),
     ("--min-cov", "min_cov"),
+    ("--bins", "bins"),
+    ("--case", "case"),
 ];
 
 /// Switches and the form fields they set to true or false.
@@ -96,6 +109,11 @@ const SWITCHES: &[(&str, &str, bool)] = &[
     ("--no-sites", "sheet_sites", false),
     ("--no-notes", "sheet_notes", false),
     ("--counts", "col_counts", true),
+    ("--no-matrix", "sheet_matrix", false),
+    ("--no-charts", "sheet_charts", false),
+    ("--no-allele", "sheet_allele", false),
+    ("--no-ci", "col_ci", false),
+    ("--no-region-stats", "col_region", false),
 ];
 
 /// The page's start-up choices.
@@ -107,10 +125,45 @@ fn base_form() -> Map<String, Value> {
         "sheet_notes": true, "col_pct": true, "col_n_sites": true, "col_mean_cov": true,
         "col_depth": true, "col_reads": true, "col_filtered": true, "col_file": true,
         "decimals": "2", "min_cov": "1", "out_dir": ".", "format": "csv",
+        "col_ci": true, "col_region": true, "sheet_matrix": true, "sheet_charts": true,
+        "sheet_allele": true, "bins": "0",
     }) else {
         unreachable!()
     };
     m
+}
+
+/// Paths in a list file, as the page reads them: one per line; blank and `#` lines skipped.
+/// A tab-separated line gives its first field that ends in .cram or .bam. A line with commas is
+/// one path when it ends in .cram or .bam and its first field looks like a path (has / \ or :);
+/// otherwise it is a table row and gives the field that ends in .cram or .bam. Table lines with
+/// no such field (headers) are skipped. Avoid commas in paths inside a table.
+fn paths_from_list(text: &str) -> Vec<String> {
+    let unquote = |t: &str| t.trim().trim_matches('"').to_string();
+    let aln = |f: &str| {
+        let l = f.to_ascii_lowercase();
+        l.ends_with(".cram") || l.ends_with(".bam")
+    };
+    let mut out = Vec::new();
+    for line in text.trim_start_matches('\u{feff}').lines() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        if line.contains('\t') {
+            out.extend(line.split('\t').map(unquote).find(|f| aln(f)));
+        } else if line.contains(',') {
+            let first = line.split(',').next().unwrap_or("");
+            if aln(&unquote(line)) && first.contains(['/', '\\', ':']) {
+                out.push(unquote(line));
+            } else {
+                out.extend(line.split(',').map(unquote).find(|f| aln(f)));
+            }
+        } else {
+            out.push(unquote(line));
+        }
+    }
+    out
 }
 
 /// Runs the command line; returns the exit code.
@@ -168,6 +221,13 @@ fn go(args: &[String]) -> Result<(), String> {
             "--form" => i += 1,
             "-i" | "--input" => {
                 files.push(need(args, i, a)?.to_string());
+                i += 1;
+            }
+            "--input-list" => {
+                let p = need(args, i, a)?;
+                let text =
+                    std::fs::read_to_string(p).map_err(|e| format!("Cannot read {p}: {e}"))?;
+                files.extend(paths_from_list(&text));
                 i += 1;
             }
             "-R" | "--region" => {
@@ -265,4 +325,24 @@ fn go(args: &[String]) -> Result<(), String> {
         println!("{}", f.display());
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::paths_from_list;
+
+    #[test]
+    fn list_files_are_read_one_path_per_line() {
+        let t = "\u{feff}# cases\n/a/x.cram\n\n\"/b/y.bam\"\r\nsample\t/c/z.cram\tnote\nid,path\nS1,/d/w.bam\n/e/with,comma/v.cram\n";
+        assert_eq!(
+            paths_from_list(t),
+            [
+                "/a/x.cram",
+                "/b/y.bam",
+                "/c/z.cram",
+                "/d/w.bam",
+                "/e/with,comma/v.cram"
+            ]
+        );
+    }
 }
