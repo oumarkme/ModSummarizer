@@ -16,6 +16,7 @@ Download the file for your system from the repository's Releases page. Nothing e
 | Windows, 64-bit Intel or AMD | `ModSummarizer_vX.Y.Z_windows_x64.exe` |
 | Windows on ARM | `ModSummarizer_vX.Y.Z_windows_arm64.exe` |
 | macOS, Apple Silicon | `ModSummarizer_vX.Y.Z_macos_arm64` |
+| Linux, x64 (command line) | `ModSummarizer_vX.Y.Z_linux_x64` |
 
 The programs are not code-signed. Windows SmartScreen may warn at the first start ("More info",
 then "Run anyway"). On macOS run `chmod +x <file>` and `xattr -d com.apple.quarantine <file>` once.
@@ -49,6 +50,19 @@ Close the browser tab to quit.
   a percentile estimated per sample and region, or no filtering.
 * **Excel contents**: haplotype tracks, summary columns, decimals, a minimum number of calls per
   site, and the `sites` and `notes` sheets.
+
+## Command line (Linux, and any system)
+
+`ModSummarizer run` makes the same Excel file without a browser, for servers and scripts. The
+Linux file is a static build and needs no installation: `chmod +x` it and run it.
+
+```
+ModSummarizer run -i sample1.cram -i sample2.bam -r genome.fa \
+  -R "OCT4 chr6:31,180,592-31,180,800" -o results/ --threshold 0.75,0.9 --estimate 10
+```
+
+It prints the path of the file it wrote and exits with 0, or with 2 and a message on a mistake.
+`ModSummarizer run --help` lists every option; they match the choices on the page.
 
 ## Defaults
 

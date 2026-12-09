@@ -21,6 +21,8 @@ use modsum_core::run::{run, Job, SampleResult};
 use serde_json::{json, Value};
 use tiny_http::{Header, Method, Request, Response, Server};
 
+mod cli;
+
 const INDEX: &str = include_str!("../index.html");
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// Requests that change anything must carry this header; a page from another site cannot add
@@ -796,6 +798,15 @@ fn watchdog(st: &State) {
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().is_some_and(|a| a == "run") {
+        std::process::exit(cli::main(&args));
+    }
+    if args.iter().any(|a| a == "-h" || a == "--help") {
+        println!(
+            "ModSummarizer {VERSION}\n\nNo arguments: open the page in your browser.\n  --no-browser  do not open a browser\n  --port N      use this port\n\nCommand line, no browser:\n  ModSummarizer run --help"
+        );
+        return;
+    }
     if args.iter().any(|a| a == "--version") {
         println!("ModSummarizer {VERSION}");
         return;

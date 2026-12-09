@@ -1,0 +1,257 @@
+//! Command-line mode: `ModSummarizer run ...` makes the same Excel file as the page, with no
+//! browser and no local server. The flags fill the same form the page sends, so both modes
+//! share one parser and one set of rules.
+
+use std::sync::atomic::AtomicBool;
+use std::time::Instant;
+
+use modsum_core::report::{default_file_name, free_path, write, ReportInfo};
+use modsum_core::run::run;
+use serde_json::{json, Map, Value};
+
+use super::{parse_form, VERSION};
+
+const HELP: &str = "\
+ModSummarizer run: summarize base modifications in target regions into one Excel file
+
+Usage:
+  ModSummarizer run -i FILE.cram [-i FILE2.bam ...] -r REF.fa -R chr6:31180592-31180800 [options]
+
+Required:
+  -i, --input FILE         CRAM or BAM with its index next to it (repeat for several files)
+  -r, --reference FASTA    reference genome the reads were aligned to
+  -R, --region TEXT        region, for example chr6:31,180,592-31,180,800 or 'OCT4 chr6:1-100'
+                           (repeat for several), or use --regions-file
+      --regions-file FILE  text file with one region per line
+
+Output:
+  -o, --out-dir DIR        folder for the Excel file (default: current folder)
+      --name FILE.xlsx     file name (default: meth-<label>-<chrom>_<start>_<end>.xlsx)
+  -t, --threads N          threads, one file each (default: all cores)
+  -q, --quiet              print only the output path
+
+What to count:
+      --mods LIST          comma-separated, default 5mC,5hmC (also 6mA, 4mC, or C:f, A:17596)
+      --context cpg|all|motif   default cpg; with motif give --motif 'GATC 1'
+      --motif TEXT         motif and the 0-based position of the marked base
+      --no-combine-strands count the two strands of a CpG apart
+      --combine-mods       count all modifications together as modified
+Filters (each setting adds columns; defaults: fixed 0.75 and unfiltered):
+      --threshold LIST     fixed pass thresholds from 0 to 1, comma-separated
+      --no-fixed           drop the fixed threshold setting
+      --no-unfiltered      drop the unfiltered setting
+      --estimate PCT       also estimate a threshold per sample: lowest PCT % of calls fail
+      --max-threshold V    cap for the estimated threshold
+      --mod-threshold LIST per-modification thresholds, for example h:0.8
+      --edge A,B           ignore calls within A bases of the read start and B of the end
+      --non-primary        use secondary and supplementary alignments too
+      --mask               skip soft-masked (lowercase) reference positions
+Excel contents:
+      --haps LIST          any of all,hap1,hap2 (default all three)
+      --no-sites           leave out the sites sheet
+      --no-notes           leave out the notes sheet
+      --counts             add call counts to the summary
+      --decimals N         decimals of percentages (default 2)
+      --min-cov N          minimum calls per site for the summary (default 1)
+      --form FILE.json     start from a saved form (same fields as the page); flags override it
+
+  -h, --help               this text
+";
+
+/// Flags that take a value and the form field they set.
+const VALUE_FLAGS: &[(&str, &str)] = &[
+    ("--reference", "reference"),
+    ("-r", "reference"),
+    ("--out-dir", "out_dir"),
+    ("-o", "out_dir"),
+    ("--name", "out_name"),
+    ("--motif", "motifs"),
+    ("--threshold", "thresholds"),
+    ("--estimate", "percentile"),
+    ("--max-threshold", "max_threshold"),
+    ("--mod-threshold", "mod_thresholds"),
+    ("--decimals", "decimals"),
+    ("--min-cov", "min_cov"),
+];
+
+/// Switches and the form fields they set to true or false.
+const SWITCHES: &[(&str, &str, bool)] = &[
+    ("--no-combine-strands", "combine_strands", false),
+    ("--combine-mods", "combine_mods", true),
+    ("--no-fixed", "use_threshold", false),
+    ("--no-unfiltered", "use_nofilter", false),
+    ("--non-primary", "non_primary", true),
+    ("--mask", "mask", true),
+    ("--no-sites", "sheet_sites", false),
+    ("--no-notes", "sheet_notes", false),
+    ("--counts", "col_counts", true),
+];
+
+/// The page's start-up choices.
+fn base_form() -> Map<String, Value> {
+    let Value::Object(m) = json!({
+        "mods": ["5mC", "5hmC"], "context": "cpg", "combine_strands": true,
+        "use_threshold": true, "thresholds": "0.75", "use_nofilter": true, "percentile": "10",
+        "hap_combined": true, "hap1": true, "hap2": true, "sheet_sites": true,
+        "sheet_notes": true, "col_pct": true, "col_n_sites": true, "col_mean_cov": true,
+        "col_depth": true, "col_reads": true, "col_filtered": true, "col_file": true,
+        "decimals": "2", "min_cov": "1", "out_dir": ".",
+    }) else {
+        unreachable!()
+    };
+    m
+}
+
+/// Runs the command line; returns the exit code.
+pub fn main(args: &[String]) -> i32 {
+    match go(args) {
+        Ok(()) => 0,
+        Err(e) => {
+            eprintln!("Error: {e}\nRun 'ModSummarizer run --help' for the options.");
+            2
+        }
+    }
+}
+
+fn need<'a>(args: &'a [String], i: usize, flag: &str) -> Result<&'a str, String> {
+    args.get(i + 1)
+        .map(String::as_str)
+        .ok_or_else(|| format!("{flag} needs a value."))
+}
+
+fn go(args: &[String]) -> Result<(), String> {
+    if args.iter().any(|a| a == "-h" || a == "--help") {
+        print!("{HELP}");
+        return Ok(());
+    }
+    let mut form = base_form();
+    if let Some(i) = args.iter().position(|a| a == "--form") {
+        let p = need(args, i, "--form")?;
+        let text = std::fs::read_to_string(p).map_err(|e| format!("Cannot read {p}: {e}"))?;
+        match serde_json::from_str::<Value>(&text) {
+            Ok(Value::Object(m)) => form.extend(m),
+            _ => return Err(format!("{p} is not a saved form.")),
+        }
+    }
+    let (mut files, mut regions) = (Vec::new(), Vec::new());
+    let (mut quiet, mut threads) = (false, 0usize);
+    let mut i = 0;
+    while i < args.len() {
+        let a = args[i].as_str();
+        if let Some((_, k)) = VALUE_FLAGS.iter().find(|(f, _)| *f == a) {
+            let v = need(args, i, a)?.to_string();
+            if *k == "percentile" {
+                form.insert("use_estimate".into(), json!(true));
+            }
+            form.insert((*k).into(), json!(v));
+            i += 2;
+            continue;
+        }
+        if let Some((_, k, on)) = SWITCHES.iter().find(|(f, _, _)| *f == a) {
+            form.insert((*k).into(), json!(on));
+            i += 1;
+            continue;
+        }
+        match a {
+            "run" if i == 0 => {}
+            "--form" => i += 1,
+            "-i" | "--input" => {
+                files.push(need(args, i, a)?.to_string());
+                i += 1;
+            }
+            "-R" | "--region" => {
+                regions.push(need(args, i, a)?.to_string());
+                i += 1;
+            }
+            "--regions-file" => {
+                let p = need(args, i, a)?;
+                regions
+                    .push(std::fs::read_to_string(p).map_err(|e| format!("Cannot read {p}: {e}"))?);
+                i += 1;
+            }
+            "-t" | "--threads" => {
+                threads = need(args, i, a)?
+                    .parse()
+                    .map_err(|_| "--threads needs a whole number.".to_string())?;
+                i += 1;
+            }
+            "-q" | "--quiet" => quiet = true,
+            "--mods" => {
+                let v = need(args, i, a)?;
+                let (std, other): (Vec<&str>, Vec<&str>) = v
+                    .split(',')
+                    .filter(|t| !t.is_empty())
+                    .partition(|t| matches!(*t, "5mC" | "5hmC" | "6mA" | "4mC"));
+                form.insert("mods".into(), json!(std));
+                form.insert("mods_other".into(), json!(other.join(",")));
+                i += 1;
+            }
+            "--context" => {
+                let v = need(args, i, a)?;
+                if !matches!(v, "cpg" | "all" | "motif") {
+                    return Err("--context is cpg, all, or motif.".into());
+                }
+                form.insert("context".into(), json!(v));
+                i += 1;
+            }
+            "--edge" => {
+                let v = need(args, i, a)?;
+                let (a5, a3) = v.split_once(',').unwrap_or((v, v));
+                form.insert("edge5".into(), json!(a5));
+                form.insert("edge3".into(), json!(a3));
+                i += 1;
+            }
+            "--haps" => {
+                let v = need(args, i, a)?;
+                for (name, key) in [("all", "hap_combined"), ("hap1", "hap1"), ("hap2", "hap2")] {
+                    form.insert(key.into(), json!(v.split(',').any(|t| t == name)));
+                }
+                i += 1;
+            }
+            other => return Err(format!("Unknown option {other}.")),
+        }
+        i += 1;
+    }
+    if !files.is_empty() {
+        form.insert("files".into(), json!(files.join("\n")));
+    }
+    if !regions.is_empty() {
+        form.insert("targets".into(), json!(regions.join("\n")));
+    }
+    let (job, layout, out_dir, name) = parse_form(&Value::Object(form))?;
+    if !out_dir.is_dir() {
+        return Err(format!(
+            "The output folder does not exist: {}",
+            out_dir.display()
+        ));
+    }
+    let threads = if threads == 0 {
+        std::thread::available_parallelism().map_or(2, |n| n.get())
+    } else {
+        threads
+    };
+    let t0 = Instant::now();
+    let log = |m: String| {
+        if !quiet {
+            eprintln!("{m}");
+        }
+    };
+    let results = run(&job, threads, &log, &AtomicBool::new(false))?;
+    let name = if name.is_empty() {
+        default_file_name(&job.targets)
+    } else {
+        name
+    };
+    let path = free_path(&out_dir, &name);
+    let info = ReportInfo {
+        job: &job,
+        layout,
+        app_version: VERSION,
+    };
+    write(&path, &info, &results)?;
+    if !quiet {
+        eprintln!("Done in {:.1} s", t0.elapsed().as_secs_f64());
+    }
+    println!("{}", path.display());
+    Ok(())
+}

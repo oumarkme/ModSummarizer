@@ -1,4 +1,4 @@
-# On a version tag (v*): test, build the programs (Windows x64 and ARM64, macOS Apple Silicon) in
+# On a version tag (v*): test, build the programs (Windows x64 and ARM64, macOS Apple Silicon, Linux x64 command line) in
 # parallel, then publish them as a GitHub release with the version in each file name.
 name: release
 on:
@@ -12,7 +12,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: The tag must match the version in Cargo.toml
-        run: grep -q "^version = \"${GITHUB_REF_NAME#v}\"" Cargo.toml
+        run: |
+          grep -q "^version = \"${GITHUB_REF_NAME#v}\"" Cargo.toml
+          test "$(cat VERSION)" = "${GITHUB_REF_NAME#v}"
       - run: cargo fmt --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo test --workspace --release
@@ -24,10 +26,14 @@ jobs:
           - {os: windows-latest, target: x86_64-pc-windows-msvc, name: windows_x64, ext: .exe}
           - {os: windows-latest, target: aarch64-pc-windows-msvc, name: windows_arm64, ext: .exe}
           - {os: macos-latest, target: aarch64-apple-darwin, name: macos_arm64, ext: ""}
+          # Static (musl) so one file runs on any Linux distribution; use it as `ModSummarizer run`.
+          - {os: ubuntu-latest, target: x86_64-unknown-linux-musl, name: linux_x64, ext: ""}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - run: rustup target add ${{ matrix.target }}
+      - if: matrix.name == 'linux_x64'
+        run: sudo apt-get install -y musl-tools
       - run: cargo clippy --target ${{ matrix.target }} -p modsummarizer -- -D warnings
       - run: cargo build --release --target ${{ matrix.target }} -p modsummarizer
         env:
@@ -52,6 +58,8 @@ jobs:
           cp artifacts/windows_arm64/ModSummarizer.exe "out/ModSummarizer_${GITHUB_REF_NAME}_windows_arm64.exe"
           cp artifacts/macos_arm64/ModSummarizer "out/ModSummarizer_${GITHUB_REF_NAME}_macos_arm64"
           chmod +x "out/ModSummarizer_${GITHUB_REF_NAME}_macos_arm64"
+          cp artifacts/linux_x64/ModSummarizer "out/ModSummarizer_${GITHUB_REF_NAME}_linux_x64"
+          chmod +x "out/ModSummarizer_${GITHUB_REF_NAME}_linux_x64"
           (cd out && sha256sum * > SHA256SUMS.txt)
           gh release create "$GITHUB_REF_NAME" out/* --repo "$GITHUB_REPOSITORY" \
             --title "ModSummarizer $GITHUB_REF_NAME" --generate-notes
