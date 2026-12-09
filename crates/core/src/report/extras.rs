@@ -48,7 +48,7 @@ pub fn matrix(
     let names = mod_names(&info.job.opts);
     let dec = lay.decimals;
     let mut ws = book.sheet("matrix", false)?;
-    let mut cols: Vec<String> = ["region", "chrom", "position", "strand"]
+    let mut cols: Vec<String> = ["region", "CHR", "START", "END", "position", "strand"]
         .map(String::from)
         .to_vec();
     cols.extend(ok.iter().map(|&i| results[i].name.clone()));
@@ -73,8 +73,10 @@ pub fn matrix(
         for ((pos, strand), v) in &cells {
             let have: Vec<f64> = v.iter().flatten().copied().collect();
             let mut vals = vec![
-                V::S(t.display()),
+                V::S(t.label.clone()),
                 V::S(results[ok[0]].targets[ti].contig.clone()),
+                V::N((t.start + 1) as f64),
+                V::N(t.end as f64),
                 V::N((pos + 1) as f64),
                 V::S(strand.to_string()),
             ];
@@ -98,7 +100,7 @@ pub fn matrix(
                     .iter()
                     .enumerate()
                     .take(40)
-                    .map(|(k, &si)| (results[si].name.clone(), 4 + k as u16))
+                    .map(|(k, &si)| (results[si].name.clone(), 6 + k as u16))
                     .collect(),
             });
         }
@@ -128,8 +130,10 @@ pub fn allele(
     ws.header(
         &[
             "sample",
-            "label",
             "region",
+            "CHR",
+            "START",
+            "END",
             "filter",
             "modification",
             "hap1_sites",
@@ -157,7 +161,9 @@ pub fn allele(
                     ws.row(&[
                         V::S(s.name.clone()),
                         V::S(t.target.label.clone()),
-                        V::S(t.target.display()),
+                        V::S(t.contig.clone()),
+                        V::N((t.target.start + 1) as f64),
+                        V::N(t.target.end as f64),
                         V::S(m.label.clone()),
                         V::S(name.clone()),
                         V::N(p1.n_sites as f64),
@@ -209,8 +215,10 @@ pub fn compare(
     ws.header(
         &[
             "case_sample",
-            "label",
             "region",
+            "CHR",
+            "START",
+            "END",
             "filter",
             "modification",
             "case_valid_calls",
@@ -256,7 +264,9 @@ pub fn compare(
                     ws.row(&[
                         V::S(results[ci].name.clone()),
                         V::S(t.target.label.clone()),
-                        V::S(t.target.display()),
+                        V::S(t.contig.clone()),
+                        V::N((t.target.start + 1) as f64),
+                        V::N(t.target.end as f64),
                         V::S(m.label.clone()),
                         V::S(name.clone()),
                         V::N(cv as f64),
@@ -309,8 +319,10 @@ pub fn bins(
     ws.header(
         &[
             "sample",
-            "label",
             "region",
+            "CHR",
+            "START",
+            "END",
             "filter",
             "modification",
             "bin_start",
@@ -352,7 +364,9 @@ pub fn bins(
                         ws.row(&[
                             V::S(s.name.clone()),
                             V::S(t.target.label.clone()),
-                            V::S(t.target.display()),
+                            V::S(t.contig.clone()),
+                            V::N((t.target.start + 1) as f64),
+                            V::N(t.target.end as f64),
                             V::S(m.label.clone()),
                             V::S(name.clone()),
                             V::N((lo + 1) as f64),

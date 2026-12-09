@@ -459,7 +459,7 @@ dependencies = [
 
 [[package]]
 name = "modsum_core"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "flate2",
  "noodles",
@@ -468,7 +468,7 @@ dependencies = [
 
 [[package]]
 name = "modsummarizer"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "modsum_core",
  "open",

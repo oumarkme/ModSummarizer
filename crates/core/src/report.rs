@@ -488,7 +488,7 @@ impl Book for XBook {
                 let color = rust_xlsxwriter::Color::RGB(COLORS[k % COLORS.len()]);
                 chart
                     .add_series()
-                    .set_categories(("matrix", c.first_row, 2, c.last_row, 2))
+                    .set_categories(("matrix", c.first_row, 4, c.last_row, 4))
                     .set_values(("matrix", c.first_row, *col, c.last_row, *col))
                     .set_name(name.as_str())
                     .set_format(ChartLine::new().set_color(color).set_width(1.25))
@@ -761,7 +761,13 @@ fn build(book: &mut dyn Book, info: &ReportInfo, results: &[SampleResult]) -> Re
 
     // ---- summary
     let mut ws = book.sheet(SHEETS[0], false)?;
-    let mut cols: Vec<String> = vec!["sample".into(), "label".into(), "region".into()];
+    let mut cols: Vec<String> = vec![
+        "sample".into(),
+        "region".into(),
+        "CHR".into(),
+        "START".into(),
+        "END".into(),
+    ];
     if lay.region_stats {
         cols.extend(["region_length", "gc_pct", "cpg_n", "cpg_oe"].map(String::from));
     }
@@ -832,7 +838,9 @@ fn build(book: &mut dyn Book, info: &ReportInfo, results: &[SampleResult]) -> Re
             let mut vals: Vec<V> = vec![
                 V::S(s.name.clone()),
                 V::S(t.target.label.clone()),
-                V::S(t.target.display()),
+                V::S(t.contig.clone()),
+                V::N((t.target.start + 1) as f64),
+                V::N(t.target.end as f64),
             ];
             if lay.region_stats {
                 let c = &t.composition;
@@ -931,8 +939,10 @@ fn build(book: &mut dyn Book, info: &ReportInfo, results: &[SampleResult]) -> Re
         let mut ws = book.sheet(SHEETS[1], false)?;
         let cols: Vec<String> = [
             "sample",
-            "label",
             "region",
+            "CHR",
+            "START",
+            "END",
             "haplotype",
             "filter",
             "chrom",
@@ -967,7 +977,9 @@ fn build(book: &mut dyn Book, info: &ReportInfo, results: &[SampleResult]) -> Re
                             let vals = [
                                 V::S(s.name.clone()),
                                 V::S(t.target.label.clone()),
-                                V::S(t.target.display()),
+                                V::S(t.contig.clone()),
+                                V::N((t.target.start + 1) as f64),
+                                V::N(t.target.end as f64),
                                 V::S(HAPS[h].into()),
                                 V::S(m.label.clone()),
                                 V::S(t.contig.clone()),

@@ -108,6 +108,7 @@
   <div class="row" style="margin-top:6px">
     <select id="regionSelect" style="display:none"></select>
     <button id="saveRegionsBtn" class="mini">Save these regions for later&hellip;</button>
+    <button id="clearTargets" class="mini">Clear</button>
   </div>
   <div class="saveRow" id="saveRegionsRow"><span>Name:</span><input type="text" id="regionName" style="width:220px" placeholder="for example Imprinting genes"><button id="regionSaveGo" class="mini">Save</button><button id="regionSaveCancel" class="mini">Cancel</button></div>
   <div id="targetsStatus" class="status"></div>
@@ -120,7 +121,7 @@
       <h3>Modifications</h3>
       <div class="opts">
         <label><input type="checkbox" name="mods" value="5mC" checked> 5mC</label>
-        <label><input type="checkbox" name="mods" value="5hmC" checked> 5hmC</label>
+        <label><input type="checkbox" name="mods" value="5hmC"> 5hmC</label>
         <label><input type="checkbox" name="mods" value="6mA"> 6mA</label>
         <label><input type="checkbox" name="mods" value="4mC"> 4mC</label>
       </div>
@@ -141,7 +142,7 @@
     <div>
       <h3>Call filtering <span class="hint">(each choice adds its own columns)</span></h3>
       <div class="opts" style="flex-direction:column;align-items:flex-start;gap:6px">
-        <label><input type="checkbox" id="use_threshold" checked> Fixed threshold <input type="text" id="thresholds" class="short" value="0.75" title="One or more values from 0 to 1, comma-separated"></label>
+        <label><input type="checkbox" id="use_threshold"> Fixed threshold <input type="text" id="thresholds" class="short" value="0.75" title="One or more values from 0 to 1, comma-separated"></label>
         <label><input type="checkbox" id="use_nofilter" checked> No filtering</label>
         <label><input type="checkbox" id="use_estimate"> Estimate per sample: lowest <input type="number" id="percentile" value="10" min="0" max="99" step="1">% of calls fail, at most <input type="text" id="max_threshold" class="short" placeholder="no limit" style="width:80px"></label>
       </div>
@@ -173,10 +174,10 @@
       <div class="opts">
         <label><input type="checkbox" checked disabled> summary</label>
         <label><input type="checkbox" id="sheet_sites" checked> sites (one row per position)</label>
-        <label><input type="checkbox" id="sheet_notes" checked> notes (settings, definitions)</label>
-        <label title="Percent modified for every position (rows) and sample (columns), with a heat map in Excel"><input type="checkbox" id="sheet_matrix" checked> matrix (% per position and sample)</label>
-        <label title="A line chart per region on its own sheet (Excel only)"><input type="checkbox" id="sheet_charts" checked> charts (Excel only)</label>
-        <label title="Haplotype 1 against haplotype 2 with a Fisher test; needs phased reads"><input type="checkbox" id="sheet_allele" checked> allele (haplotype 1 vs 2)</label>
+        <label><input type="checkbox" id="sheet_notes"> notes (settings, definitions)</label>
+        <label title="Percent modified for every position (rows) and sample (columns), with a heat map in Excel"><input type="checkbox" id="sheet_matrix"> matrix (% per position and sample)</label>
+        <label title="A line chart per region on its own sheet (Excel only)"><input type="checkbox" id="sheet_charts"> charts (Excel only)</label>
+        <label title="Haplotype 1 against haplotype 2 with a Fisher test; needs phased reads"><input type="checkbox" id="sheet_allele"> allele (haplotype 1 vs 2)</label>
       </div>
       <div class="opts" style="margin-top:8px">
         <label title="Windows of this many bases along each region; 0 leaves the sheet out">bins: window size <input type="number" id="bins" value="0" min="0" step="10" style="width:90px"> bases (0 = off)</label>
@@ -188,14 +189,14 @@
       <div class="grid" style="grid-template-columns:1fr 1fr">
         <label><input type="checkbox" id="col_pct" checked> % per modification</label>
         <label><input type="checkbox" id="col_counts"> Call counts</label>
-        <label><input type="checkbox" id="col_n_sites" checked> Number of sites</label>
+        <label><input type="checkbox" id="col_n_sites"> Number of sites</label>
         <label><input type="checkbox" id="col_mean_cov" checked> Mean calls per site</label>
         <label><input type="checkbox" id="col_depth" checked> Mean depth</label>
-        <label><input type="checkbox" id="col_reads" checked> Read counts</label>
-        <label><input type="checkbox" id="col_filtered" checked> % calls filtered</label>
-        <label><input type="checkbox" id="col_file" checked> File path</label>
-        <label title="95% Wilson interval next to each percent"><input type="checkbox" id="col_ci" checked> 95% interval of each %</label>
-        <label title="Length, GC percent, and CpG statistics of each region, from the reference"><input type="checkbox" id="col_region" checked> Region length, GC, CpG</label>
+        <label><input type="checkbox" id="col_reads"> Read counts</label>
+        <label><input type="checkbox" id="col_filtered"> % calls filtered</label>
+        <label><input type="checkbox" id="col_file"> File path</label>
+        <label title="95% Wilson interval next to each percent"><input type="checkbox" id="col_ci"> 95% interval of each %</label>
+        <label title="Length, GC percent, and CpG statistics of each region, from the reference"><input type="checkbox" id="col_region"> Region length, GC, CpG</label>
       </div>
       <div class="opts" style="margin-top:8px">
         <label>Decimals <input type="number" id="decimals" value="2" min="0" max="6"></label>
@@ -467,6 +468,7 @@ $('refSelect').onchange = () => {
   if ($('refSelect').value !== '' && r) { $('reference').value = r.path; check(); }
 };
 $('reference').addEventListener('input', refreshLists);
+$('clearTargets').onclick = () => { $('targets').value = ''; check(); $('targets').focus(); };
 $('regionSelect').onchange = () => {
   const regs = defaults.regions.filter((r) => r.name && r.text);
   const r = regs[Number($('regionSelect').value)];

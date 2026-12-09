@@ -1,7 +1,7 @@
 # ModSummarizer
 
 Base modifications (5mC, 5hmC, 6mA, and others) in target regions of Oxford Nanopore CRAM or BAM
-files, written to one Excel file. Version 0.4.0, experimental, GPL-3.0-or-later license.
+files, written to one Excel file. Version 0.5.0, experimental, GPL-3.0-or-later license.
 
 ModSummarizer is a single small program with a page that opens in your web browser. It reads the
 `MM`/`ML` tags itself, so you do not need modkit, samtools, Linux, or a container. Files stay on
@@ -94,6 +94,8 @@ Changes are kept only after you press Save. Files and regions of a run are not r
 | `allele` | Haplotype 1 against 2 per sample, region, and filter: pooled counts, difference, Fisher's exact test |
 | `compare` | Only with `--case` or the page's case box: each case sample against all other samples (z-score, Fisher's exact test) |
 | `bins` | Only with `--bins N`: windows of N bases with pooled percent and Wilson 95% interval |
+
+Every sheet with regions starts with `region` (the name you typed, empty when none), then `CHR`, `START` (1-based) and `END`.
 
 The summary also gets a Wilson 95% interval next to each percent and, per region, the length, GC
 percent, CpG count, and observed/expected CpG from the reference. Each extra can be switched off.

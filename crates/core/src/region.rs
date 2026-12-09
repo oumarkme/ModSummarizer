@@ -20,6 +20,16 @@ pub struct Target {
 
 impl Target {
     /// The region as typed back to the user: 1-based inclusive, with thousands separators off.
+    /// The region as typed back to the user: 1-based inclusive, with thousands separators off.
+    /// The name for the region column: the label, or the coordinates when there is none.
+    pub fn name(&self) -> String {
+        if self.label.is_empty() {
+            self.display()
+        } else {
+            self.label.clone()
+        }
+    }
+
     pub fn display(&self) -> String {
         format!("{}:{}-{}", self.chrom, self.start + 1, self.end)
     }
